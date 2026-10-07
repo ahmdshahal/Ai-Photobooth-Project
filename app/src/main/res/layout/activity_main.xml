@@ -314,8 +314,7 @@
                     android:layout_marginTop="16dp"
                     android:layout_marginBottom="16dp"
                     app:cardCornerRadius="12dp"
-                    app:cardElevation="4dp"
-                    tools:visibility="gone">
+                    app:cardElevation="4dp">
 
                     <LinearLayout
                         android:layout_width="match_parent"
@@ -375,7 +374,19 @@
                                 android:layout_width="match_parent"
                                 android:layout_height="match_parent"
                                 app:implementationMode="compatible"
-                                app:scaleType="fillCenter" />
+                                app:scaleType="fillCenter" >
+
+                            </androidx.camera.view.PreviewView>
+
+                            <ImageView
+                                android:id="@+id/templateSelectedImage"
+                                android:layout_width="100dp"
+                                android:layout_height="150dp"
+                                android:layout_gravity="right|top"
+                                android:layout_marginHorizontal="5dp"
+                                android:layout_marginVertical="10dp"
+                                android:scaleType="fitCenter"
+                                android:src="@drawable/command_7" />
 
                             <ImageView
                                 android:layout_width="wrap_content"

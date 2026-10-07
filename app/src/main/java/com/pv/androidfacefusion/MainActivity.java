@@ -179,6 +179,7 @@ public class MainActivity extends AppCompatActivity implements SavedFacesAdapter
     private Uri sourceImageUri;
     private ActivityResultLauncher<Uri> takePictureLauncher;
     private PreviewView viewFinder;
+    private ImageView templateSelectedImage;
     private TextView tvCountdown;
     private Button btnCapture;
 
@@ -344,6 +345,7 @@ public class MainActivity extends AppCompatActivity implements SavedFacesAdapter
         btnBackToTemplates = findViewById(R.id.btnBackToTemplate);
 
         // Image Templates
+        templateSelectedImage = findViewById(R.id.templateSelectedImage);
         templateRecyclerView = findViewById(R.id.templateRecyclerView);
         templateRecyclerView.setLayoutManager(new GridLayoutManager(this, 2));
 
@@ -407,16 +409,6 @@ public class MainActivity extends AppCompatActivity implements SavedFacesAdapter
                 }
             }
         );
-
-        /*permissionLauncher = registerForActivityResult(
-            new ActivityResultContracts.RequestPermission(),
-            isGranted -> {
-                if (!isGranted) {
-                    Toast.makeText(this, "Storage permission is required to save images",
-                        Toast.LENGTH_SHORT).show();
-                }
-            }
-        );*/
 
         permissionLauncher = registerForActivityResult(
                 new ActivityResultContracts.RequestMultiplePermissions(),
@@ -608,17 +600,6 @@ public class MainActivity extends AppCompatActivity implements SavedFacesAdapter
 
             Toast.makeText(this, (isChecked ? "Layout settings displayed, don't forget to hide it" : "Layout settings hidden"), Toast.LENGTH_SHORT).show();
         });
-
-        // Setup Color Filter Spinner
-        /*String[] filterNames = new String[FilterType.values().length];
-        for (int i = 0; i < FilterType.values().length; i++) {
-            filterNames[i] = FilterType.values()[i].name();
-        }
-        ArrayAdapter<String> filterAdapter = new ArrayAdapter<>(this, android.R.layout.simple_spinner_item, filterNames);
-        filterAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
-        spinnerFilter.setAdapter(filterAdapter);
-
-        spinnerFilter.setSelection(currentFilter.ordinal());*/
 
         String[] overlayNames = {"None", "Cyberpunk Frame", "Neon Border"};
         int[] overlayResources = {0, R.drawable.armor_1, R.drawable.city_1};
@@ -2216,6 +2197,7 @@ public class MainActivity extends AppCompatActivity implements SavedFacesAdapter
 
         targetBitmap = templateBitmap;
         targetImageView.setImageBitmap(templateBitmap);
+        templateSelectedImage.setImageBitmap(templateBitmap);
         templateCard.setVisibility(View.GONE);
         cameraCard.setVisibility(View.VISIBLE);
         //btnProcess.setVisibility(View.VISIBLE);
