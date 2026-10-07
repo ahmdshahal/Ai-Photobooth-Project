@@ -15,6 +15,25 @@ captures/
 *.apk
 output.json
 
+# ONNX models (too large for git — auto-downloaded at runtime)
+*.onnx
+
+# Extracted EMAP in project root (working copy from extract_emap.py)
+# The real one lives in app/src/main/assets/emap.bin
+/emap.bin
+
+# Claude Code
+.claude/
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+
 # IntelliJ
 *.iml
 .idea/
