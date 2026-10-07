@@ -1,17 +1,28 @@
 import java.io.File
+import java.io.FileInputStream
 import java.util.Properties
 
 plugins {
     alias(libs.plugins.android.application)
 }
 
+val localProperties = Properties()
+val localPropertiesFile = rootProject.file("local.properties")
+if (localPropertiesFile.exists()) {
+    localProperties.load(FileInputStream(localPropertiesFile))
+}
+
 android {
     namespace = "com.pv.androidfacefusion"
-    compileSdk {
+    /*compileSdk {
         version = release(37)
-    }
+    }*/
+    compileSdk = 37;
 
     defaultConfig {
+        buildConfigField("String", "RUNPOD_API_KEY", "\"${localProperties.getProperty("RUNPOD_API_KEY")}\"")
+        buildConfigField("String", "RUNPOD_ENDPOINT_ID", "\"${localProperties.getProperty("RUNPOD_ENDPOINT_ID")}\"")
+
         applicationId = "com.pv.androidfacefusion"
         minSdk = 26
         targetSdk = 36
@@ -55,6 +66,7 @@ android {
     
     buildFeatures {
         viewBinding = true
+        buildConfig = true
     }
 }
 

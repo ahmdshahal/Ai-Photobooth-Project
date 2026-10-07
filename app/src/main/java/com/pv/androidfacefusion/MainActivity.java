@@ -76,6 +76,7 @@ import com.google.android.material.chip.Chip;
 import com.google.android.material.chip.ChipGroup;
 import com.google.android.material.progressindicator.LinearProgressIndicator;
 import com.google.common.util.concurrent.ListenableFuture;
+import com.pv.androidfacefusion.BuildConfig;
 
 import java.io.File;
 import java.io.FileOutputStream;
@@ -98,8 +99,8 @@ public class MainActivity extends AppCompatActivity implements SavedFacesAdapter
     private static final String TAG = "MainActivity";
 
     // RunPod API
-    private static final String RUNPOD_API_KEY = "rpa_A8RNLVSQEUOK5TXKS63T4AWFAVE0WRZBVP6IUGTT1ckdps";
-    private static final String RUNPOD_ENDPOINT_ID = "0mz3f0air7tlev";
+    private static final String RUNPOD_API_KEY = BuildConfig.RUNPOD_API_KEY;
+    private static final String RUNPOD_ENDPOINT_ID = BuildConfig.RUNPOD_ENDPOINT_ID;
 
     private Handler pollHandler = new Handler(Looper.getMainLooper());
     private Runnable pollRunnable;
@@ -218,7 +219,7 @@ public class MainActivity extends AppCompatActivity implements SavedFacesAdapter
 
     // Face Swap Mode
     private static final String KEY_FACESWAP_MODE = "is_faceswap_mode";
-    private boolean isFaceswapMode = true;
+    private boolean isFaceSwapMode = true;
     private static final String KEY_ONLINE_MODE = "is_online_mode";
     private boolean isOnlineMode = false;
 
@@ -306,6 +307,7 @@ public class MainActivity extends AppCompatActivity implements SavedFacesAdapter
         setupListeners();
         requestPermissions();
         loadSavedFaces();
+        setFaceSwapMode();
     }
 
     private void initViews() {
@@ -532,28 +534,35 @@ public class MainActivity extends AppCompatActivity implements SavedFacesAdapter
         SwitchCompat switchColorFilter = dialogView.findViewById(R.id.switchColorFilter);
         SwitchCompat switchLayoutSelector = dialogView.findViewById(R.id.switchLayoutSelector);
 
-        switchOnlineAdmin.setVisibility(isFaceswapMode ? View.VISIBLE : View.GONE);
+        switchOnlineAdmin.setVisibility(isFaceSwapMode ? View.VISIBLE : View.GONE);
 
         //Spinner spinnerFilter = dialogView.findViewById(R.id.spinnerFilter);
         Spinner spinnerOverlay = dialogView.findViewById(R.id.spinnerOverlay);
 
         // Sync status from variable
-        switchFaceSwapMode.setChecked(isFaceswapMode);
+        switchFaceSwapMode.setChecked(isFaceSwapMode);
         switchOnlineAdmin.setChecked(isOnlineMode);
         switchCamera.setChecked(isFrontCamera);
         switchColorFilter.setChecked(isConfigureColorFilter);
         switchLayoutSelector.setChecked(isConfigureLayout);
 
         switchFaceSwapMode.setOnCheckedChangeListener((buttonView, isChecked) -> {
-            isFaceswapMode = isChecked;
+            isFaceSwapMode = isChecked;
+            isOnlineMode = isFaceSwapMode && isOnlineMode;
 
             // Save status to SharedPreferences
             getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
                     .edit()
                     .putBoolean(KEY_FACESWAP_MODE, isChecked)
                     .apply();
+            getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+                    .edit()
+                    .putBoolean(KEY_ONLINE_MODE, isChecked)
+                    .apply();
 
-            switchOnlineAdmin.setVisibility(isFaceswapMode ? View.VISIBLE : View.GONE);
+            switchOnlineAdmin.setVisibility(isFaceSwapMode ? View.VISIBLE : View.GONE);
+
+            setFaceSwapMode();
 
             Toast.makeText(this, "Face Swap is: " + (isChecked ? "ACTIVE" : "INACTIVE"), Toast.LENGTH_SHORT).show();
         });
@@ -634,6 +643,42 @@ public class MainActivity extends AppCompatActivity implements SavedFacesAdapter
                 .show();
     }
 
+    private void setFaceSwapMode(){
+        if (sourceBitmap != null) { sourceBitmap.recycle(); sourceBitmap = null; }
+        if (targetBitmap != null) { targetBitmap.recycle(); targetBitmap = null; }
+        if (resultBitmap != null) { resultBitmap.recycle(); resultBitmap = null; }
+        if (originResultBitmap != null) { originResultBitmap.recycle(); originResultBitmap = null; }
+
+        sourceImageView.setImageDrawable(null);
+        targetImageView.setImageDrawable(null);
+        templateSelectedImage.setImageDrawable(null);
+        resultImageView.setImageDrawable(null);
+        targetImageView.setFaces(null);
+        targetFacesList.clear();
+
+        targetFaceChipGroup.removeAllViews();
+
+        stopAnimationVideo();
+
+        runOnUiThread(() -> {
+            templateCard.setVisibility(isFaceSwapMode ? View.VISIBLE : View.GONE);
+            cameraCard.setVisibility(isFaceSwapMode ? View.GONE : View.VISIBLE);
+            btnBackToTemplates.setVisibility(isFaceSwapMode ? View.VISIBLE : View.GONE);
+            resultCard.setVisibility(View.GONE);
+            templateSelectedImage.setVisibility(isFaceSwapMode ? View.VISIBLE : View.GONE);
+            animVideoContainer.setVisibility(View.GONE);
+
+            targetFaceStatusText.setVisibility(View.GONE);
+            targetFaceChipScrollView.setVisibility(View.GONE);
+        });
+
+        if (!isFaceSwapMode){
+            startCamera();
+        }else {
+            stopCamera();
+        }
+    }
+
     private void saveAdminSettings(int selectedOverlayResource) {
         SharedPreferences preferences = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
         SharedPreferences.Editor editor = preferences.edit();
@@ -653,7 +698,7 @@ public class MainActivity extends AppCompatActivity implements SavedFacesAdapter
     private void loadAdminSettings() {
         SharedPreferences preferences = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
 
-        isFaceswapMode = preferences.getBoolean(KEY_FACESWAP_MODE, true);
+        isFaceSwapMode = preferences.getBoolean(KEY_FACESWAP_MODE, true);
         isOnlineMode = preferences.getBoolean(KEY_ONLINE_MODE, false);
         isFrontCamera = preferences.getBoolean(KEY_CAMERA_MODE, false);
 
@@ -2144,12 +2189,32 @@ public class MainActivity extends AppCompatActivity implements SavedFacesAdapter
                 sourceBitmap = bitmap;
 
                 // Check the Face Swap Mode
-                if (isOnlineMode){
-                    // Online
-                    processOnlineFaceSwap();
-                } else {
-                    // Offline
-                    processFaceFusion();
+                if (isFaceSwapMode){
+                    if (isOnlineMode){
+                        // Online
+                        processOnlineFaceSwap();
+                    } else {
+                        // Offline
+                        processFaceFusion();
+                    }
+                }else {
+                    resultBitmap = sourceBitmap;
+                    originResultBitmap = sourceBitmap;
+
+                    runOnUiThread(() -> {
+                        hideOverlay();
+                        cameraCard.setVisibility(View.GONE);
+
+                        btnProcess.setEnabled(true);
+                        btnProcess.setVisibility(View.GONE);
+                        resultCard.setVisibility(View.VISIBLE);
+                        btnReset.setVisibility(View.VISIBLE);
+
+                        stopAnimationVideo();
+                        animVideoContainer.setVisibility(View.GONE);
+                    });
+
+                    processCapturedPhoto();
                 }
             }
 
@@ -2257,7 +2322,9 @@ public class MainActivity extends AppCompatActivity implements SavedFacesAdapter
         if (!permissionsNeeded.isEmpty()) {
             permissionLauncher.launch(permissionsNeeded.toArray(new String[0]));
         } else {
-            //startCamera();
+            if (!isFaceSwapMode){
+                startCamera();
+            }
         }
     }
 
