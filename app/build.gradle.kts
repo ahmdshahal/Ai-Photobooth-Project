@@ -103,6 +103,10 @@ dependencies {
     // Retro Fit for Online Face Swap
     implementation("com.squareup.retrofit2:retrofit:2.9.0")
     implementation("com.squareup.retrofit2:converter-gson:2.9.0")
+
+    // FFMPEG
+    implementation("dev.ffmpegkit-maintained:ffmpeg-kit-full-gpl:8.1.7")
+    implementation("com.arthenica:smart-exception-java:0.2.1")
 }
 
 val copyNdkLibCxxShared = tasks.register("copyNdkLibCxxShared") {

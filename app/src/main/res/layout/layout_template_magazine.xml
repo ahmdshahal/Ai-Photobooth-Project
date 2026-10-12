@@ -1,17 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
-<androidx.constraintlayout.widget.ConstraintLayout
-    xmlns:android="http://schemas.android.com/apk/res/android"
+<androidx.constraintlayout.widget.ConstraintLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     xmlns:tools="http://schemas.android.com/tools"
-    android:id="@+id/templateMagazineContainer"
+    android:id="@+id/templateAContainer"
     android:layout_width="match_parent"
-    android:layout_height="wrap_content"
+    android:layout_height="match_parent"
     android:background="@android:color/transparent">
 
     <ImageView
         android:id="@+id/templateBackground"
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
+        android:layout_height="match_parent"
         android:adjustViewBounds="true"
         android:scaleType="fitCenter"
         android:src="@drawable/magazine_layout"
@@ -21,19 +20,19 @@
         app:layout_constraintTop_toTopOf="parent" />
 
     <ImageView
-        android:id="@+id/resultImageView"
+        android:id="@+id/photo_slot_1"
         android:layout_width="0dp"
         android:layout_height="0dp"
         android:background="#000000"
         android:scaleType="centerCrop"
 
-        app:layout_constraintBottom_toBottomOf="parent"
-        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintBottom_toBottomOf="@id/templateBackground"
+        app:layout_constraintEnd_toEndOf="@id/templateBackground"
         app:layout_constraintHeight_percent=".67"
         app:layout_constraintHorizontal_bias="0.515"
 
-        app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintTop_toTopOf="parent"
+        app:layout_constraintStart_toStartOf="@id/templateBackground"
+        app:layout_constraintTop_toTopOf="@id/templateBackground"
         app:layout_constraintVertical_bias="0.6675"
         app:layout_constraintWidth_percent=".625" />
 

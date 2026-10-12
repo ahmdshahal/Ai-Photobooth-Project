@@ -10,6 +10,7 @@ import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
+import android.graphics.Color;
 import android.graphics.ColorMatrix;
 import android.graphics.ColorMatrixColorFilter;
 import android.graphics.Paint;
@@ -26,6 +27,7 @@ import android.os.Looper;
 import android.provider.MediaStore;
 import android.text.InputType;
 import android.util.Log;
+import android.view.LayoutInflater;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
@@ -67,6 +69,8 @@ import androidx.recyclerview.widget.GridLayoutManager;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
+import com.arthenica.ffmpegkit.FFmpegKit;
+import com.arthenica.ffmpegkit.ReturnCode;
 import com.bumptech.glide.Glide;
 import com.bumptech.glide.request.FutureTarget;
 import com.google.android.material.button.MaterialButton;
@@ -76,9 +80,9 @@ import com.google.android.material.chip.Chip;
 import com.google.android.material.chip.ChipGroup;
 import com.google.android.material.progressindicator.LinearProgressIndicator;
 import com.google.common.util.concurrent.ListenableFuture;
-import com.pv.androidfacefusion.BuildConfig;
 
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -125,6 +129,8 @@ public class MainActivity extends AppCompatActivity implements SavedFacesAdapter
     // Standard Swap Views
     private MaterialCardView cameraCard, templateCard;
     private ImageView sourceImageView, resultImageView;
+    private PlayerView resultVideoView;
+    private ExoPlayer resultPlayer;
     private FaceOverlayImageView targetImageView;
     private HorizontalScrollView targetFaceChipScrollView;
     private ChipGroup targetFaceChipGroup;
@@ -245,16 +251,51 @@ public class MainActivity extends AppCompatActivity implements SavedFacesAdapter
 
     // Layout
     private static final String KEY_LAYOUT = "selected_layout";
-    private View combinedTemplateContainer;
     private boolean isConfigureLayout;
     public enum LayoutType {
-        NONE,
-        NEWSPAPER,
-        MAGAZINE
+        NONE (1),
+        NEWSPAPER (1),
+        MAGAZINE (1),
+        LAYOUT_A (3),
+        LAYOUT_B (3),
+        LAYOUT_C (3),
+        LAYOUT_D (4),
+        LAYOUT_E (4),
+        LAYOUT_F (2),
+        LAYOUT_G (2),
+        LAYOUT_H (2),
+        LAYOUT_I (1),
+        LAYOUT_J (4),
+        LAYOUT_K (3),
+        LAYOUT_L (3),
+        LAYOUT_M (2),
+        LAYOUT_N (4),
+        LAYOUT_O (2);
+
+        private final int requiredPhotos;
+
+        LayoutType(int requiredPhotos) {
+            this.requiredPhotos = requiredPhotos;
+        }
+
+        public int getRequiredPhotos() {
+            return requiredPhotos;
+        }
     }
     private LayoutType currentLayout = LayoutType.NONE;
     private LinearLayout layoutSelectorLayout;
     private ChipGroup layoutSelectorChipGroup;
+    private List<Bitmap> capturedPhotosList = new ArrayList<>();
+    private int maxPhotosRequired = 1;
+    private int currentReplaceIndex = -1;
+    private LinearLayout capturedPhotosContainer;
+    private TextView tvPhotoCounter;
+    private List<Bitmap> targetTemplatesList = new ArrayList<>();
+    private ImageView previewCapturedImageView;
+    private View multiPhotoTrackerLayout;
+    private View previewCard;
+    private Bitmap currentPreviewBitmap;
+    private List<Bitmap> swappedPhotosList = new ArrayList<>();
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -308,6 +349,7 @@ public class MainActivity extends AppCompatActivity implements SavedFacesAdapter
         requestPermissions();
         loadSavedFaces();
         setFaceSwapMode();
+        updateThumbnailUI();
     }
 
     private void initViews() {
@@ -327,7 +369,7 @@ public class MainActivity extends AppCompatActivity implements SavedFacesAdapter
 
         // Standard Swap Views
         cameraCard = findViewById(R.id.cameraCard);
-        cameraCard.setVisibility(View.GONE);
+        cameraCard.setVisibility(isFaceSwapMode ? View.GONE : View.VISIBLE);
         templateCard = findViewById(R.id.templateCard);
         sourceImageView = findViewById(R.id.sourceImageView);
         sourceImageView.setVisibility(View.GONE);
@@ -380,6 +422,9 @@ public class MainActivity extends AppCompatActivity implements SavedFacesAdapter
 
         // Shared Result & Overlay Views
         resultImageView = findViewById(R.id.resultImageView);
+        resultVideoView = findViewById(R.id.resultVideoView);
+        resultPlayer = new ExoPlayer.Builder(this).build();
+        resultVideoView.setPlayer(resultPlayer);
         btnSaveResult = findViewById(R.id.btnSaveResult);
         btnShareResult = findViewById(R.id.btnShareResult);
         btnPrintResult = findViewById(R.id.btnPrintResult);
@@ -472,6 +517,17 @@ public class MainActivity extends AppCompatActivity implements SavedFacesAdapter
         });
 
         // Layout
+        tvPhotoCounter = findViewById(R.id.tvPhotoCounter);
+        capturedPhotosContainer = findViewById(R.id.capturedPhotosContainer);
+        multiPhotoTrackerLayout = findViewById(R.id.multiPhotoTrackerLayout);
+        previewCard = findViewById(R.id.previewCard);
+        previewCapturedImageView = findViewById(R.id.previewCapturedImageView);
+
+        previewCapturedImageView.setOnClickListener(v -> {
+            if (currentPreviewBitmap != null) {
+                openImagePreview(currentPreviewBitmap);
+            }
+        });
     }
 
     private void setupAdminSecretTrigger() {
@@ -557,7 +613,7 @@ public class MainActivity extends AppCompatActivity implements SavedFacesAdapter
                     .apply();
             getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
                     .edit()
-                    .putBoolean(KEY_ONLINE_MODE, isChecked)
+                    .putBoolean(KEY_ONLINE_MODE, isOnlineMode)
                     .apply();
 
             switchOnlineAdmin.setVisibility(isFaceSwapMode ? View.VISIBLE : View.GONE);
@@ -660,6 +716,19 @@ public class MainActivity extends AppCompatActivity implements SavedFacesAdapter
 
         stopAnimationVideo();
 
+        for (Bitmap b : capturedPhotosList) {
+            if (b != null && !b.isRecycled()) b.recycle();
+        }
+        capturedPhotosList.clear();
+        targetTemplatesList.clear();
+        setPreviewImage(null);
+        currentReplaceIndex = -1;
+
+        for (Bitmap b : swappedPhotosList) {
+            if (b != null && !b.isRecycled()) b.recycle();
+        }
+        swappedPhotosList.clear();
+
         runOnUiThread(() -> {
             templateCard.setVisibility(isFaceSwapMode ? View.VISIBLE : View.GONE);
             cameraCard.setVisibility(isFaceSwapMode ? View.GONE : View.VISIBLE);
@@ -670,6 +739,9 @@ public class MainActivity extends AppCompatActivity implements SavedFacesAdapter
 
             targetFaceStatusText.setVisibility(View.GONE);
             targetFaceChipScrollView.setVisibility(View.GONE);
+
+            multiPhotoTrackerLayout.setVisibility(View.GONE);
+            updateThumbnailUI();
         });
 
         if (!isFaceSwapMode){
@@ -677,6 +749,12 @@ public class MainActivity extends AppCompatActivity implements SavedFacesAdapter
         }else {
             stopCamera();
         }
+
+        if (resultPlayer != null) {
+            resultPlayer.stop();
+        }
+        resultVideoView.setVisibility(View.GONE);
+        resultImageView.setVisibility(View.VISIBLE);
     }
 
     private void saveAdminSettings(int selectedOverlayResource) {
@@ -707,6 +785,7 @@ public class MainActivity extends AppCompatActivity implements SavedFacesAdapter
 
         String layoutName = preferences.getString(KEY_LAYOUT, LayoutType.NONE.name());
         currentLayout = LayoutType.valueOf(layoutName);
+        maxPhotosRequired = currentLayout.getRequiredPhotos();
 
         currentFrameResource = preferences.getInt(KEY_OVERLAY, 0);
     }
@@ -948,12 +1027,12 @@ public class MainActivity extends AppCompatActivity implements SavedFacesAdapter
         btnReset.setOnClickListener(v -> resetStandardSession());
 
         btnBackToTemplates.setOnClickListener(v -> {
-            cameraCard.setVisibility(View.GONE);
+            cameraCard.setVisibility(isFaceSwapMode ? View.GONE : View.VISIBLE);
             stopCamera();
             btnProcess.setVisibility(View.GONE);
             btnReset.setVisibility(View.GONE);
 
-            templateCard.setVisibility(View.VISIBLE);
+            templateCard.setVisibility(isFaceSwapMode ? View.VISIBLE : View.GONE);
 
             if (targetBitmap != null) {
                 targetBitmap.recycle();
@@ -1015,10 +1094,11 @@ public class MainActivity extends AppCompatActivity implements SavedFacesAdapter
         targetImageView.setFaces(null);
         targetFacesList.clear();
 
-        cameraCard.setVisibility(View.GONE);
+        cameraCard.setVisibility(isFaceSwapMode ? View.GONE : View.VISIBLE);
+        btnCapture.setEnabled(true);
         stopCamera();
 
-        templateCard.setVisibility(View.VISIBLE);
+        templateCard.setVisibility(isFaceSwapMode ? View.VISIBLE : View.GONE);
         btnProcess.setVisibility(View.GONE);
         btnReset.setVisibility(View.GONE);
         sourceImageView.setVisibility(View.GONE);
@@ -1036,6 +1116,21 @@ public class MainActivity extends AppCompatActivity implements SavedFacesAdapter
 
         stopAnimationVideo();
         animVideoContainer.setVisibility(View.GONE);
+
+        for (Bitmap b : capturedPhotosList) {
+            if (b != null && !b.isRecycled()) b.recycle();
+        }
+        capturedPhotosList.clear();
+        targetTemplatesList.clear();
+        setPreviewImage(null);
+        currentReplaceIndex = -1;
+        multiPhotoTrackerLayout.setVisibility(View.GONE);
+
+        if (resultPlayer != null) {
+            resultPlayer.stop();
+        }
+        resultVideoView.setVisibility(View.GONE);
+        resultImageView.setVisibility(View.VISIBLE);
     }
 
     private void resetLibrarySession() {
@@ -1541,7 +1636,9 @@ public class MainActivity extends AppCompatActivity implements SavedFacesAdapter
                     stopAnimationVideo();
                     animVideoContainer.setVisibility(View.GONE);
 
-                    processCapturedPhoto();
+                    if (originResultBitmap != null) {
+                        processCapturedPhoto();
+                    }
 
                     Toast.makeText(this, "Face swap completed!", Toast.LENGTH_SHORT).show();
                 });
@@ -1550,6 +1647,91 @@ public class MainActivity extends AppCompatActivity implements SavedFacesAdapter
                 runOnUiThread(() -> {
                     hideOverlay();
                     btnProcess.setEnabled(true);
+                    stopAnimationVideo();
+                    animVideoContainer.setVisibility(View.GONE);
+                    showError("Face fusion failed: " + e.getMessage());
+                });
+            }
+        });
+    }
+
+    private void processMultiFaceFusion() {
+        if (capturedPhotosList.isEmpty() || targetTemplatesList.isEmpty()) {
+            Toast.makeText(this, "Photo or template data is empty", Toast.LENGTH_SHORT).show();
+            return;
+        }
+
+        if (processor == null) {
+            Toast.makeText(this, "Models are still loading, please wait", Toast.LENGTH_SHORT).show();
+            return;
+        }
+
+        swappedPhotosList.clear();
+        btnProcess.setEnabled(false);
+        resultCard.setVisibility(View.GONE);
+
+        executorService.execute(() -> {
+            try {
+                runOnUiThread(() -> {
+                    updateOverlay("Proessing multi-fae swap...", -1);
+                    animVideoContainer.setVisibility(View.VISIBLE);
+                    startAnimationVideo();
+                });
+
+                // Loop process face swap for each photo
+                for (int i = 0; i < capturedPhotosList.size(); i++) {
+                    Bitmap currentSource = capturedPhotosList.get(i);
+                    Bitmap currentTarget = targetTemplatesList.get(i);
+
+                    // Detect face on the target template
+                    List<FaceDetector.Face> targetFaces = faceDetector.detectFaces(currentTarget);
+                    Set<Integer> allTargetIndices = new HashSet<>();
+                    if (targetFaces != null) {
+                        for (int j = 0; j < targetFaces.size(); j++) {
+                            allTargetIndices.add(j);
+                        }
+                    }
+
+                    Bitmap swappedResult = currentSource;
+                    if (!allTargetIndices.isEmpty()) {
+                        swappedResult = processor.processFaceFusion(currentSource, currentTarget, allTargetIndices);
+                    }
+
+                    swappedPhotosList.add(swappedResult);
+                }
+
+                // Render final layout
+                Bitmap finalLayout = generateFinalLayoutBitmap(swappedPhotosList, currentLayout);
+                resultBitmap = finalLayout;
+                originResultBitmap = finalLayout;
+
+                runOnUiThread(() -> {
+                    hideOverlay();
+                    cameraCard.setVisibility(View.GONE);
+                    multiPhotoTrackerLayout.setVisibility(View.GONE);
+
+                    btnProcess.setEnabled(true);
+                    btnProcess.setVisibility(View.GONE);
+                    resultImageView.setImageBitmap(finalLayout);
+                    resultCard.setVisibility(View.VISIBLE);
+                    btnReset.setVisibility(View.VISIBLE);
+
+                    stopAnimationVideo();
+                    animVideoContainer.setVisibility(View.GONE);
+
+                    if (originResultBitmap != null) {
+                        processCapturedPhoto();
+                    }
+                    Toast.makeText(this, "Multi Face Swap (Offline) completed!", Toast.LENGTH_SHORT).show();
+
+                    //generateBoomerang(swappedPhotosList);
+                });
+            } catch (Exception e) {
+                e.printStackTrace();
+                runOnUiThread(() -> {
+                    hideOverlay();
+                    btnProcess.setEnabled(true);
+                    btnCapture.setEnabled(true);
                     stopAnimationVideo();
                     animVideoContainer.setVisibility(View.GONE);
                     showError("Face fusion failed: " + e.getMessage());
@@ -1750,7 +1932,9 @@ public class MainActivity extends AppCompatActivity implements SavedFacesAdapter
                                                 stopAnimationVideo();
                                                 animVideoContainer.setVisibility(View.GONE);
 
-                                                processCapturedPhoto();
+                                                if (originResultBitmap != null) {
+                                                    processCapturedPhoto();
+                                                }
 
                                                 Toast.makeText(MainActivity.this, "Face swap completed!", Toast.LENGTH_SHORT).show();
                                             });
@@ -1829,7 +2013,9 @@ public class MainActivity extends AppCompatActivity implements SavedFacesAdapter
                         .putString(KEY_FILTER, filter.name())
                         .apply();
 
-                processCapturedPhoto();
+                if (originResultBitmap != null) {
+                    processCapturedPhoto();
+                }
 
                 Toast.makeText(MainActivity.this, "Filter switched to: " + filter.name(), Toast.LENGTH_SHORT).show();
             });
@@ -1856,13 +2042,25 @@ public class MainActivity extends AppCompatActivity implements SavedFacesAdapter
 
             chip.setOnClickListener(v -> {
                 currentLayout = layout;
+                maxPhotosRequired = layout.getRequiredPhotos();
+
+                boolean hasResult = (resultCard.getVisibility() == View.VISIBLE)
+                        || (!capturedPhotosList.isEmpty() && capturedPhotosList.size() == maxPhotosRequired);
+
+                if (hasResult){
+                    processCapturedPhoto();
+                } else {
+                    capturedPhotosList.clear();
+                    targetTemplatesList.clear();
+                    currentReplaceIndex = -1;
+                    setPreviewImage(null);
+                    updateThumbnailUI();
+                }
 
                 getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
                         .edit()
                         .putString(KEY_LAYOUT, layout.name())
                         .apply();
-
-                processCapturedPhoto();
 
                 Toast.makeText(MainActivity.this, "Layout switched to: " + layout.name(), Toast.LENGTH_SHORT).show();
             });
@@ -1955,7 +2153,6 @@ public class MainActivity extends AppCompatActivity implements SavedFacesAdapter
         View layoutView = null;
         switch (type) {
             case NEWSPAPER:
-                combinedTemplateContainer = findViewById(R.id.templateNewspaperContainer);
                 layoutView = getLayoutInflater().inflate(R.layout.layout_template_newspaper, null);
                 break;
             case MAGAZINE:
@@ -2005,6 +2202,125 @@ public class MainActivity extends AppCompatActivity implements SavedFacesAdapter
         return result;
     }
 
+    private Bitmap generateFinalLayoutBitmap (List<Bitmap> photos, LayoutType type) {
+        if (photos == null || photos.isEmpty())
+            return null;
+
+        int layoutResId;
+        switch (type) {
+            case NEWSPAPER:
+                layoutResId = R.layout.layout_template_newspaper;
+                break;
+            case MAGAZINE:
+                layoutResId = R.layout.layout_template_magazine;
+                break;
+            case LAYOUT_A:
+                layoutResId = R.layout.layout_template_a;
+                break;
+            default:
+                return photos.get(0);
+        }
+
+        View layoutView = LayoutInflater.from(this).inflate(layoutResId, null);
+
+        for (int i = 0; i < photos.size(); i++) {
+            int slotNumber = i + 1;
+            int slotId = getResources().getIdentifier("photo_slot_" + slotNumber, "id", getPackageName());
+            ImageView slotView = layoutView.findViewById(slotId);
+
+            if (slotView != null) {
+                slotView.setImageBitmap(photos.get(i));
+
+                // Blend Multiply for Magazine and NewsPaper
+                if (type == LayoutType.NEWSPAPER || type == LayoutType.MAGAZINE){
+                    Paint blendPaint = new Paint();
+                    blendPaint.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.MULTIPLY));
+
+                    slotView.setLayerType(View.LAYER_TYPE_SOFTWARE, blendPaint);
+                }
+            }
+        }
+
+        LayoutSpec spec = getLayoutSpec(type);
+
+        if (spec == null) {
+            return photos.get(0);
+        }
+
+        int width = spec.widthPx;
+        int height = spec.heightPx;
+
+        layoutView.measure(
+                View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY)
+        );
+
+        layoutView.layout(0, 0, width, height);
+        Bitmap finalBitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
+
+        Canvas canvas = new Canvas(finalBitmap);
+        canvas.drawColor(android.graphics.Color.WHITE);
+        layoutView.draw(canvas);
+
+        /*int widthMeasureSpec = View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY);
+        int heightMeasureSpec = View.MeasureSpec.makeMeasureSpec(1920, View.MeasureSpec.EXACTLY);
+
+        layoutView.measure(widthMeasureSpec, heightMeasureSpec);
+        layoutView.layout(0, 0, layoutView.getMeasuredWidth(), layoutView.getMeasuredHeight());
+
+        Bitmap finalBitmap = Bitmap.createBitmap(layoutView.getMeasuredWidth(), layoutView.getMeasuredHeight(), Bitmap.Config.ARGB_8888);
+        Canvas canvas = new Canvas(finalBitmap);
+
+        canvas.drawColor(android.graphics.Color.WHITE);
+
+        layoutView.draw(canvas);*/
+
+        /*layoutView.measure(
+                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
+                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
+        );
+
+        int width = layoutView.getMeasuredWidth();
+        int height = layoutView.getMeasuredHeight();
+
+        layoutView.layout(0, 0, width, height);
+
+        Bitmap finalBitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
+        Canvas canvas = new Canvas(finalBitmap);
+
+        layoutView.draw(canvas);*/
+
+        return finalBitmap;
+    }
+
+    private LayoutSpec getLayoutSpec (LayoutType type) {
+        switch (type) {
+            case NONE:
+            case NEWSPAPER:
+                return new LayoutSpec(R.layout.layout_template_newspaper, 1200, 1800);
+            case MAGAZINE:
+                return new LayoutSpec(R.layout.layout_template_magazine, 1200, 1800);
+            case LAYOUT_A:
+                return new LayoutSpec(R.layout.layout_template_magazine, 600, 1800);
+            case LAYOUT_B:
+            case LAYOUT_C:
+            case LAYOUT_D:
+            case LAYOUT_E:
+            case LAYOUT_F:
+            case LAYOUT_G:
+            case LAYOUT_H:
+            case LAYOUT_I:
+            case LAYOUT_J:
+            case LAYOUT_K:
+            case LAYOUT_L:
+            case LAYOUT_M:
+            case LAYOUT_N:
+            case LAYOUT_O:
+            default:
+                return null;
+        }
+    }
+
     private Bitmap getTemplateBitmap(View view) {
         if (view.getWidth() == 0 || view.getHeight() == 0)
             return null;
@@ -2017,18 +2333,145 @@ public class MainActivity extends AppCompatActivity implements SavedFacesAdapter
     }
 
     private void processCapturedPhoto() {
-        Bitmap finalPhoto = originResultBitmap;
+        List<Bitmap> sourcePhotos = isFaceSwapMode ? swappedPhotosList : capturedPhotosList;
+        if (sourcePhotos.isEmpty()) return;
 
-        finalPhoto = applyColorFilter(finalPhoto, currentFilter);
+        List<Bitmap> filteredPhotos = new ArrayList<>();
+        for (Bitmap photo : sourcePhotos) {
+            if (photo != null) {
+                filteredPhotos.add(applyColorFilter(photo, currentFilter));
+            }
+        }
 
-        //finalPhoto = applyOverlay(finalPhoto, currentFrameResource);
-        finalPhoto = applyLayout(finalPhoto, currentLayout);
+        Bitmap layoutBitmap = generateFinalLayoutBitmap(filteredPhotos, currentLayout);
+        if (layoutBitmap == null) return;
 
         // Show to the result image
-        resultBitmap = finalPhoto;
-        resultImageView.setImageBitmap(finalPhoto);
+        originResultBitmap = layoutBitmap;
+
+        resultBitmap = layoutBitmap;
+        resultImageView.setImageBitmap(resultBitmap);
 
         // Save the photo to Gallery
+    }
+
+    private void generateBoomerang(List<Bitmap> sourcePhotos) {
+        if (sourcePhotos == null || sourcePhotos.size() < 2) {
+            return;
+        }
+
+        runOnUiThread(() -> showOverlay("Generating Boomerang", "Rendering video MP4..."));
+
+        executorService.execute(() -> {
+            try {
+                File cacheDir = new File(getCacheDir(), "boomerang_frames");
+                if (!cacheDir.exists()) cacheDir.mkdirs();
+
+                File[] oldFiles = cacheDir.listFiles();
+                if (oldFiles != null) {
+                    for (File f : oldFiles) f.delete();
+                }
+
+                List<Bitmap> boomerangPattern = new ArrayList<>();
+
+                for (int i = 0; i < sourcePhotos.size(); i++) {
+                    boomerangPattern.add(sourcePhotos.get(i));
+                }
+
+                for (int i = sourcePhotos.size() - 2; i > 0; i--) {
+                    boomerangPattern.add(sourcePhotos.get(i));
+                }
+
+                List<Bitmap> finalSequence = new ArrayList<>();
+                for (int loop = 0; loop < 3; loop++) {
+                    finalSequence.addAll(boomerangPattern);
+                }
+
+                for (int i = 0; i < finalSequence.size(); i++) {
+                    String fileName = String.format("frame_%03d.jpg", i + 1);
+                    File file = new File(cacheDir, fileName);
+                    FileOutputStream fos = new FileOutputStream(file);
+
+                    // Compress to accelerate the render process
+                    Bitmap frameBitmap = finalSequence.get(i);
+                    if (frameBitmap.getWidth() > 1080 || frameBitmap.getHeight() > 1080) {
+                        frameBitmap = ImageUtils.resizeImage(frameBitmap, 1080);
+                    }
+
+                    frameBitmap.compress(Bitmap.CompressFormat.JPEG, 85, fos);
+                    fos.close();
+                }
+
+                String outFileName = "Boomerang_" + System.currentTimeMillis() + ".mp4";
+                File outputDir = getExternalFilesDir(Environment.DIRECTORY_MOVIES);
+                File outputFile = new File(outputDir, outFileName);
+
+                String framesPattern = new File(cacheDir, "frame_%03d.jpg").getAbsolutePath();
+                String command = String.format("-framerate 3 -i %s -vf \"scale=1080:-2\" -c:v libx264 -pix_fmt yuv420p -preset ultrafast %s",
+                        framesPattern, outputFile.getAbsolutePath());
+
+                FFmpegKit.executeAsync(command, session -> {
+                    if (ReturnCode.isSuccess(session.getReturnCode())) {
+                        runOnUiThread(() -> {
+                            hideOverlay();
+                            saveVideoToGallery(outputFile);
+
+                            playBoomerangVideo(outputFile);
+                        });
+                    } else {
+                        runOnUiThread(() -> {
+                            hideOverlay();
+                            Toast.makeText(MainActivity.this, "Failed generate Boomerang", Toast.LENGTH_SHORT).show();
+                        });
+                    }
+                });
+            } catch (Exception e) {
+                e.printStackTrace();
+                runOnUiThread(() -> {
+                    hideOverlay();
+                    showError("Error Boomerang: " + e.getMessage());
+                });
+            }
+        });
+    }
+
+    private void playBoomerangVideo(File videoFile) {
+        runOnUiThread(() -> {
+            if (videoFile == null || !videoFile.exists()) return;
+
+            //resultImageView.setVisibility(View.GONE);
+            resultVideoView.setVisibility(View.VISIBLE);
+
+            Uri videoUri = Uri.fromFile(videoFile);
+            MediaItem mediaItem = MediaItem.fromUri(videoUri);
+
+            resultPlayer.setMediaItem(mediaItem);
+            resultPlayer.setRepeatMode(ExoPlayer.REPEAT_MODE_ONE); // Looping boomerang
+            resultPlayer.prepare();
+            resultPlayer.play();
+        });
+    }
+
+    private void saveVideoToGallery(File videoFile) {
+        ContentValues values = new ContentValues();
+        values.put(MediaStore.Video.Media.DISPLAY_NAME, videoFile.getName());
+        values.put(MediaStore.Video.Media.MIME_TYPE, "video/mp4");
+        values.put(MediaStore.Video.Media.RELATIVE_PATH, Environment.DIRECTORY_MOVIES);
+
+        Uri uri = getContentResolver().insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values);
+        if (uri != null) {
+            try (java.io.OutputStream out = getContentResolver().openOutputStream(uri);
+                 FileInputStream in = new FileInputStream(videoFile)) {
+                byte[] buffer = new byte[8192];
+                int read;
+                while ((read = in.read(buffer)) != -1) {
+                    out.write(buffer, 0, read);
+                }
+                Toast.makeText(this, "Boomerang (MP4) saved to Gallery!", Toast.LENGTH_LONG).show();
+            } catch (Exception e) {
+                e.printStackTrace();
+            }
+        }
     }
 
     private void saveResult() {
@@ -2185,43 +2628,98 @@ public class MainActivity extends AppCompatActivity implements SavedFacesAdapter
                 btnCapture.setEnabled(true);
                 btnCapture.setText("Capture");
 
-                // Put the bitmap to Ai Model
-                sourceBitmap = bitmap;
-
-                // Check the Face Swap Mode
-                if (isFaceSwapMode){
-                    if (isOnlineMode){
-                        // Online
-                        processOnlineFaceSwap();
-                    } else {
-                        // Offline
-                        processFaceFusion();
+                if (currentReplaceIndex != -1) {
+                    Bitmap oldPhoto = capturedPhotosList.set(currentReplaceIndex, bitmap);
+                    targetTemplatesList.set(currentReplaceIndex, targetBitmap);
+                    if (oldPhoto != null && !oldPhoto.isRecycled()) {
+                        oldPhoto.recycle();
                     }
-                }else {
-                    resultBitmap = sourceBitmap;
-                    originResultBitmap = sourceBitmap;
 
-                    runOnUiThread(() -> {
-                        hideOverlay();
-                        cameraCard.setVisibility(View.GONE);
-
-                        btnProcess.setEnabled(true);
-                        btnProcess.setVisibility(View.GONE);
-                        resultCard.setVisibility(View.VISIBLE);
-                        btnReset.setVisibility(View.VISIBLE);
-
-                        stopAnimationVideo();
-                        animVideoContainer.setVisibility(View.GONE);
-                    });
-
-                    processCapturedPhoto();
+                    currentReplaceIndex = -1; // Reset retake mode
+                } else {
+                    if (capturedPhotosList.size() < maxPhotosRequired) {
+                        capturedPhotosList.add(bitmap);
+                        targetTemplatesList.add(targetBitmap);
+                    }
                 }
+
+                setPreviewImage(bitmap);
+                updateThumbnailUI();
+
+                // Check if all photos already collected
+                if (capturedPhotosList.size() == maxPhotosRequired && currentReplaceIndex == -1) {
+                    btnCapture.setEnabled(false);
+
+                    sourceBitmap = capturedPhotosList.get(0);
+
+                    // Check the Face Swap Mode
+                    if (isFaceSwapMode){
+                        if (isOnlineMode){
+                            // Online
+                            processOnlineFaceSwap();
+                        } else {
+                            // Offline
+                            //processFaceFusion();
+                            processMultiFaceFusion();
+                        }
+                    }else {
+                        // Bypass Face Swap
+                        /*originResultBitmap = sourceBitmap;
+                        resultBitmap = sourceBitmap;*/
+
+                        Bitmap finalLayout = generateFinalLayoutBitmap(capturedPhotosList, currentLayout);
+
+                        originResultBitmap = finalLayout;
+                        resultBitmap = finalLayout;
+
+                        runOnUiThread(() -> {
+                            hideOverlay();
+                            cameraCard.setVisibility(View.GONE);
+                            multiPhotoTrackerLayout.setVisibility(View.GONE);
+
+                            btnProcess.setEnabled(true);
+                            btnProcess.setVisibility(View.GONE);
+                            resultCard.setVisibility(View.VISIBLE);
+                            btnReset.setVisibility(View.VISIBLE);
+
+                            stopAnimationVideo();
+                            animVideoContainer.setVisibility(View.GONE);
+
+                            if (resultImageView != null && resultBitmap != null) {
+                                resultImageView.setImageBitmap(resultBitmap);
+                            }
+                        });
+
+                        if (originResultBitmap != null) {
+                            processCapturedPhoto();
+                        }
+
+                        //generateBoomerang(capturedPhotosList);
+                    }
+                } else {
+                    /*if (currentReplaceIndex != -1) {
+                        btnCapture.setText("Retake");
+                    } else {
+                        btnCapture.setText("Capture Next");
+                    }*/
+                    runOnUiThread(() -> {
+                        if (isFaceSwapMode){
+                            stopCamera();
+                        }
+                        cameraCard.setVisibility(isFaceSwapMode ? View.GONE : View.VISIBLE);
+                        templateCard.setVisibility(isFaceSwapMode ? View.VISIBLE: View.GONE);
+                    });
+                }
+
+                // Put the bitmap to Ai Model
+                //sourceBitmap = bitmap;
             }
 
             @Override
             public void onError(@NonNull ImageCaptureException exception) {
                 exception.printStackTrace();
                 btnCapture.setEnabled(true);
+                Toast.makeText(MainActivity.this, "Failed take the photo", Toast.LENGTH_SHORT).show();
             }
         });
     }
@@ -2231,6 +2729,94 @@ public class MainActivity extends AppCompatActivity implements SavedFacesAdapter
         byte[] bytes = new byte[buffer.remaining()];
         buffer.get(bytes);
         return BitmapFactory.decodeByteArray(bytes, 0, bytes.length);
+    }
+
+    private void updateThumbnailUI() {
+        runOnUiThread(() -> {
+            if (maxPhotosRequired <= 1) {
+                multiPhotoTrackerLayout.setVisibility(View.GONE);
+                return;
+            }
+
+            multiPhotoTrackerLayout.setVisibility(View.VISIBLE);
+
+            // Update counter text
+            tvPhotoCounter.setText("Photo " + capturedPhotosList.size() + " / " + maxPhotosRequired);
+
+            // Clear the container
+            capturedPhotosContainer.removeAllViews();
+
+            // Render thumbnail for each taken photos
+            for (int i = 0; i < capturedPhotosList.size(); i++){
+                final int index = i;
+                ImageView thumbView = new ImageView(MainActivity.this);
+
+                int size = 120;
+                LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(size, size);
+                params.setMargins(8, 0, 8, 0);
+                thumbView.setLayoutParams(params);
+
+                thumbView.setScaleType(ImageView.ScaleType.CENTER_CROP);
+                thumbView.setImageBitmap(capturedPhotosList.get(i));
+
+                // Visual effect when selected to retake
+                if (currentReplaceIndex == index) {
+                    thumbView.setAlpha(0.5f);
+                    thumbView.setBackgroundColor(Color.GREEN);
+                    thumbView.setPadding(4, 4, 4, 4);
+                } else {
+                    thumbView.setAlpha(1.0f);
+                    thumbView.setPadding(0, 0, 0, 0);
+                }
+
+                // Click the thumbnail to activate retake mode
+                thumbView.setOnClickListener(v -> {
+                    if (currentReplaceIndex == index) {
+                        // Cancel retake if click the same thumbnail
+                        currentReplaceIndex = -1;
+                        setPreviewImage(null);
+                        btnCapture.setText("Capture");
+                    } else {
+                        currentReplaceIndex = index;
+                        //btnCapture.setText("Retake photo " + (index + 1));
+                        setPreviewImage(capturedPhotosList.get(index));
+
+                        stopCamera();
+                        cameraCard.setVisibility(isFaceSwapMode ? View.GONE : View.VISIBLE);
+                        templateCard.setVisibility(isFaceSwapMode ? View.VISIBLE : View.GONE);
+                        Toast.makeText(MainActivity.this, "Select template to retake the photo " + (index + 1), Toast.LENGTH_LONG).show();
+                    }
+                    updateThumbnailUI();
+                });
+
+                capturedPhotosContainer.addView(thumbView);
+            }
+
+            // Add placeholder for remaining photos
+            int remaining = maxPhotosRequired - capturedPhotosList.size();
+            for (int i = 0; i < remaining; i++) {
+                ImageView emptyView = new ImageView(MainActivity.this);
+                int size = 120;
+                LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(size, size);
+                params.setMargins(8, 0, 8, 0);
+                emptyView.setLayoutParams(params);
+
+                emptyView.setBackgroundColor(android.graphics.Color.LTGRAY); // Placeholder Color
+                capturedPhotosContainer.addView(emptyView);
+            }
+        });
+    }
+
+    private void setPreviewImage(Bitmap bitmap) {
+        currentPreviewBitmap = bitmap;
+        runOnUiThread(() -> {
+            if (bitmap != null) {
+                previewCard.setVisibility(View.VISIBLE);
+                previewCapturedImageView.setImageBitmap(bitmap);
+            } else {
+                previewCard.setVisibility(View.GONE);
+            }
+        });
     }
 
     private void takeSelfie() {
@@ -2356,6 +2942,11 @@ public class MainActivity extends AppCompatActivity implements SavedFacesAdapter
         if (player != null) {
             player.release();
             player = null;
+        }
+
+        if (resultPlayer != null) {
+            resultPlayer.release();
+            resultPlayer = null;
         }
     }
 
