@@ -2273,7 +2273,7 @@ public class MainActivity extends AppCompatActivity implements SavedFacesAdapter
             case LAYOUT_H:
                 return new LayoutSpec(R.layout.layout_template_h, 1800, 600);
             case LAYOUT_I:
-                //return new LayoutSpec(R.layout.layout_template_i, 1800, 1200);
+                return new LayoutSpec(R.layout.layout_template_i, 1800, 1200);
             case LAYOUT_J:
                 //return new LayoutSpec(R.layout.layout_template_j, 1800, 1200);
             case LAYOUT_K:
