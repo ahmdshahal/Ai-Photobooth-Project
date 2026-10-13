@@ -289,6 +289,12 @@
                                 android:textStyle="bold"
                                 android:visibility="gone" />
 
+                            <com.pv.androidfacefusion.DrawingView
+                                android:id="@+id/drawingView"
+                                android:layout_width="match_parent"
+                                android:layout_height="match_parent"
+                                android:background="@android:color/transparent" />
+
                             <Button
                                 android:id="@+id/btnCapture"
                                 android:layout_width="wrap_content"
@@ -296,7 +302,77 @@
                                 android:layout_gravity="bottom|center_horizontal"
                                 android:layout_marginBottom="10dp"
                                 android:text="Capture" />
+
                         </FrameLayout>
+
+                        <!-- Control Button (Undo, Redo, Clear) -->
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="12dp"
+                            android:gravity="bottom|center"
+                            android:orientation="horizontal">
+
+                            <Button
+                                android:id="@+id/btnUndo"
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_marginEnd="4dp"
+                                android:layout_weight="1"
+                                android:text="Undo" />
+
+                            <Button
+                                android:id="@+id/btnRedo"
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_marginHorizontal="4dp"
+                                android:layout_weight="1"
+                                android:text="Redo" />
+
+                            <Button
+                                android:id="@+id/btnClear"
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_marginStart="4dp"
+                                android:layout_weight="1"
+                                android:text="Clear" />
+                        </LinearLayout>
+
+                        <!-- Color Option & Brush Size -->
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:orientation="horizontal"
+                            android:layout_marginTop="8dp"
+                            android:gravity="center">
+
+                            <Button
+                                android:id="@+id/btnColorBlack"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:text="Hitam" />
+
+                            <Button
+                                android:id="@+id/btnColorRed"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:layout_marginStart="8dp"
+                                android:text="Merah" />
+
+                            <Button
+                                android:id="@+id/btnSizeThin"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:layout_marginStart="16dp"
+                                android:text="Kecil" />
+
+                            <Button
+                                android:id="@+id/btnSizeThick"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:layout_marginStart="8dp"
+                                android:text="Besar" />
+                        </LinearLayout>
 
                         <TextView
                             android:id="@+id/textView"

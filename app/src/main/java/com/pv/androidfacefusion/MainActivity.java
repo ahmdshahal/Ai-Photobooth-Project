@@ -297,6 +297,9 @@ public class MainActivity extends AppCompatActivity implements SavedFacesAdapter
     private Bitmap currentPreviewBitmap;
     private List<Bitmap> swappedPhotosList = new ArrayList<>();
 
+    // Drawing Mode
+    private DrawingView drawingView;
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -528,6 +531,31 @@ public class MainActivity extends AppCompatActivity implements SavedFacesAdapter
                 openImagePreview(currentPreviewBitmap);
             }
         });
+
+        // Drawing Mode
+        drawingView = findViewById(R.id.drawingView);
+
+        Button btnUndo = findViewById(R.id.btnUndo);
+        Button btnRedo = findViewById(R.id.btnRedo);
+        Button btnClear = findViewById(R.id.btnClear);
+
+        Button btnColorBlack = findViewById(R.id.btnColorBlack);
+        Button btnColorRed = findViewById(R.id.btnColorRed);
+        Button btnSizeThin = findViewById(R.id.btnSizeThin);
+        Button btnSizeThick = findViewById(R.id.btnSizeThick);
+
+        // Control Undo / Redo / Clear
+        btnUndo.setOnClickListener(v -> drawingView.undo());
+        btnRedo.setOnClickListener(v -> drawingView.redo());
+        btnClear.setOnClickListener(v -> drawingView.clearCanvas());
+
+        // Change Brush Color
+        btnColorBlack.setOnClickListener(v -> drawingView.setBrushColor(Color.BLACK));
+        btnColorRed.setOnClickListener(v -> drawingView.setBrushColor(Color.RED));
+
+        // Change Brush Size (Thickness)
+        btnSizeThin.setOnClickListener(v -> drawingView.setBrushSize(8f));
+        btnSizeThick.setOnClickListener(v -> drawingView.setBrushSize(30f));
     }
 
     private void setupAdminSecretTrigger() {
