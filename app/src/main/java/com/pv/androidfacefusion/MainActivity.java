@@ -198,7 +198,7 @@ public class MainActivity extends AppCompatActivity implements SavedFacesAdapter
     private VideoView screenSaverVideo;
     private Handler inactivityHandler = new Handler(Looper.getMainLooper());
     private Runnable inactivityRunnable;
-    private final long INACTIVITY_TIMEOUT = 60000; // 60 sec
+    private final long INACTIVITY_TIMEOUT = 90000; // 90 sec
 
     // Animation Swap Face Video
     private FrameLayout animVideoContainer;
@@ -1724,7 +1724,7 @@ public class MainActivity extends AppCompatActivity implements SavedFacesAdapter
                     }
                     Toast.makeText(this, "Multi Face Swap (Offline) completed!", Toast.LENGTH_SHORT).show();
 
-                    //generateBoomerang(swappedPhotosList);
+                    generateBoomerang(swappedPhotosList);
                 });
             } catch (Exception e) {
                 e.printStackTrace();
@@ -2206,22 +2206,12 @@ public class MainActivity extends AppCompatActivity implements SavedFacesAdapter
         if (photos == null || photos.isEmpty())
             return null;
 
-        int layoutResId;
-        switch (type) {
-            case NEWSPAPER:
-                layoutResId = R.layout.layout_template_newspaper;
-                break;
-            case MAGAZINE:
-                layoutResId = R.layout.layout_template_magazine;
-                break;
-            case LAYOUT_A:
-                layoutResId = R.layout.layout_template_a;
-                break;
-            default:
-                return photos.get(0);
+        LayoutSpec spec = getLayoutSpec(type);
+        if (spec == null) {
+            return photos.get(0);
         }
 
-        View layoutView = LayoutInflater.from(this).inflate(layoutResId, null);
+        View layoutView = LayoutInflater.from(this).inflate(spec.layoutResId, null);
 
         for (int i = 0; i < photos.size(); i++) {
             int slotNumber = i + 1;
@@ -2232,19 +2222,13 @@ public class MainActivity extends AppCompatActivity implements SavedFacesAdapter
                 slotView.setImageBitmap(photos.get(i));
 
                 // Blend Multiply for Magazine and NewsPaper
-                if (type == LayoutType.NEWSPAPER || type == LayoutType.MAGAZINE){
+                if (type == LayoutType.NEWSPAPER || type == LayoutType.MAGAZINE) {
                     Paint blendPaint = new Paint();
                     blendPaint.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.MULTIPLY));
 
                     slotView.setLayerType(View.LAYER_TYPE_SOFTWARE, blendPaint);
                 }
             }
-        }
-
-        LayoutSpec spec = getLayoutSpec(type);
-
-        if (spec == null) {
-            return photos.get(0);
         }
 
         int width = spec.widthPx;
@@ -2262,34 +2246,6 @@ public class MainActivity extends AppCompatActivity implements SavedFacesAdapter
         canvas.drawColor(android.graphics.Color.WHITE);
         layoutView.draw(canvas);
 
-        /*int widthMeasureSpec = View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY);
-        int heightMeasureSpec = View.MeasureSpec.makeMeasureSpec(1920, View.MeasureSpec.EXACTLY);
-
-        layoutView.measure(widthMeasureSpec, heightMeasureSpec);
-        layoutView.layout(0, 0, layoutView.getMeasuredWidth(), layoutView.getMeasuredHeight());
-
-        Bitmap finalBitmap = Bitmap.createBitmap(layoutView.getMeasuredWidth(), layoutView.getMeasuredHeight(), Bitmap.Config.ARGB_8888);
-        Canvas canvas = new Canvas(finalBitmap);
-
-        canvas.drawColor(android.graphics.Color.WHITE);
-
-        layoutView.draw(canvas);*/
-
-        /*layoutView.measure(
-                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
-                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
-        );
-
-        int width = layoutView.getMeasuredWidth();
-        int height = layoutView.getMeasuredHeight();
-
-        layoutView.layout(0, 0, width, height);
-
-        Bitmap finalBitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
-        Canvas canvas = new Canvas(finalBitmap);
-
-        layoutView.draw(canvas);*/
-
         return finalBitmap;
     }
 
@@ -2301,35 +2257,38 @@ public class MainActivity extends AppCompatActivity implements SavedFacesAdapter
             case MAGAZINE:
                 return new LayoutSpec(R.layout.layout_template_magazine, 1200, 1800);
             case LAYOUT_A:
-                return new LayoutSpec(R.layout.layout_template_magazine, 600, 1800);
+                return new LayoutSpec(R.layout.layout_template_a, 600, 1800);
             case LAYOUT_B:
+                return new LayoutSpec(R.layout.layout_template_b, 600, 1800);
             case LAYOUT_C:
+                return new LayoutSpec(R.layout.layout_template_c, 600, 1800);
             case LAYOUT_D:
+                return new LayoutSpec(R.layout.layout_template_d, 600, 1800);
             case LAYOUT_E:
+                return new LayoutSpec(R.layout.layout_template_e, 600, 1800);
             case LAYOUT_F:
+                return new LayoutSpec(R.layout.layout_template_f, 600, 1800);
             case LAYOUT_G:
+                return new LayoutSpec(R.layout.layout_template_g, 600, 1800);
             case LAYOUT_H:
+                return new LayoutSpec(R.layout.layout_template_h, 1800, 600);
             case LAYOUT_I:
+                //return new LayoutSpec(R.layout.layout_template_i, 1800, 1200);
             case LAYOUT_J:
+                //return new LayoutSpec(R.layout.layout_template_j, 1800, 1200);
             case LAYOUT_K:
+                //return new LayoutSpec(R.layout.layout_template_k, 1800, 1200);
             case LAYOUT_L:
+                //return new LayoutSpec(R.layout.layout_template_l, 1800, 1200);
             case LAYOUT_M:
+                //return new LayoutSpec(R.layout.layout_template_m, 1800, 1200);
             case LAYOUT_N:
+                //return new LayoutSpec(R.layout.layout_template_n, 1800, 1200);
             case LAYOUT_O:
+                //return new LayoutSpec(R.layout.layout_template_o, 1200, 1800);
             default:
                 return null;
         }
-    }
-
-    private Bitmap getTemplateBitmap(View view) {
-        if (view.getWidth() == 0 || view.getHeight() == 0)
-            return null;
-
-        Bitmap bitmap = Bitmap.createBitmap(view.getWidth(), view.getHeight(), Bitmap.Config.ARGB_8888);
-        Canvas canvas = new Canvas(bitmap);
-        view.draw(canvas);
-
-        return bitmap;
     }
 
     private void processCapturedPhoto() {
@@ -2694,7 +2653,7 @@ public class MainActivity extends AppCompatActivity implements SavedFacesAdapter
                             processCapturedPhoto();
                         }
 
-                        //generateBoomerang(capturedPhotosList);
+                        generateBoomerang(capturedPhotosList);
                     }
                 } else {
                     /*if (currentReplaceIndex != -1) {
@@ -2728,7 +2687,27 @@ public class MainActivity extends AppCompatActivity implements SavedFacesAdapter
         ByteBuffer buffer = image.getPlanes()[0].getBuffer();
         byte[] bytes = new byte[buffer.remaining()];
         buffer.get(bytes);
-        return BitmapFactory.decodeByteArray(bytes, 0, bytes.length);
+        //return BitmapFactory.decodeByteArray(bytes, 0, bytes.length);
+
+        Bitmap bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.length);
+
+        int rotationDegrees = image.getImageInfo().getRotationDegrees();
+
+        if (rotationDegrees != 0) {
+            android.graphics.Matrix matrix = new android.graphics.Matrix();
+            matrix.postRotate(rotationDegrees);
+
+            Bitmap rotatedBitmap = Bitmap.createBitmap(
+                    bitmap, 0, 0, bitmap.getWidth(), bitmap.getHeight(), matrix, true
+            );
+
+            if (bitmap != rotatedBitmap) {
+                bitmap.recycle();
+            }
+            return rotatedBitmap;
+        }
+
+        return bitmap;
     }
 
     private void updateThumbnailUI() {
