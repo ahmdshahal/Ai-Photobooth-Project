@@ -98,7 +98,7 @@ dependencies {
     implementation("androidx.camera:camera-core:1.6.1")
     implementation("androidx.camera:camera-camera2:1.6.1")
     implementation("androidx.camera:camera-lifecycle:1.6.1")
-    implementation("androidx.camera:camera-view:1.6.1")
+    implementation("androidx.camera:camera-view:1.7.0")
 
     // Retro Fit for Online Face Swap
     implementation("com.squareup.retrofit2:retrofit:2.9.0")
