@@ -271,7 +271,6 @@ public class MainActivity extends AppCompatActivity implements SavedFacesAdapter
         LAYOUT_M (2),
         LAYOUT_N (4),
         LAYOUT_O (2);
-
         private final int requiredPhotos;
 
         LayoutType(int requiredPhotos) {
@@ -1152,7 +1151,7 @@ public class MainActivity extends AppCompatActivity implements SavedFacesAdapter
         targetTemplatesList.clear();
         setPreviewImage(null);
         currentReplaceIndex = -1;
-        multiPhotoTrackerLayout.setVisibility(View.GONE);
+        multiPhotoTrackerLayout.setVisibility((currentLayout == LayoutType.NONE || currentLayout == LayoutType.NEWSPAPER || currentLayout == LayoutType.MAGAZINE) ? View.GONE : View.VISIBLE);
 
         if (resultPlayer != null) {
             resultPlayer.stop();
