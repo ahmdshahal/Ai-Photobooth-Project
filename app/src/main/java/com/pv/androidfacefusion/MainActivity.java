@@ -38,6 +38,7 @@ import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.RadioGroup;
 import android.widget.Spinner;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -177,6 +178,7 @@ public class MainActivity extends AppCompatActivity implements SavedFacesAdapter
     private FaceSwapper faceSwapper;
     private FaceFusionProcessor processor;
     private ExecutorService executorService;
+    private PrintManager printManager;
 
     private ImagePickerTarget currentImageTarget = ImagePickerTarget.STANDARD_SOURCE;
     private ActivityResultLauncher<Intent> imagePickerLauncher;
@@ -262,7 +264,7 @@ public class MainActivity extends AppCompatActivity implements SavedFacesAdapter
         LAYOUT_D (4),
         LAYOUT_E (4),
         LAYOUT_F (2),
-        LAYOUT_G (2),
+        LAYOUT_G (2);/*,
         LAYOUT_H (2),
         LAYOUT_I (1),
         LAYOUT_J (4),
@@ -270,7 +272,7 @@ public class MainActivity extends AppCompatActivity implements SavedFacesAdapter
         LAYOUT_L (3),
         LAYOUT_M (2),
         LAYOUT_N (4),
-        LAYOUT_O (2);
+        LAYOUT_O (2);*/
         private final int requiredPhotos;
 
         LayoutType(int requiredPhotos) {
@@ -445,18 +447,19 @@ public class MainActivity extends AppCompatActivity implements SavedFacesAdapter
         overlayProgress = findViewById(R.id.overlayProgress);
 
         executorService = Executors.newSingleThreadExecutor();
+        printManager = new PrintManager(getApplicationContext());
 
         // Launchers
         imagePickerLauncher = registerForActivityResult(
-            new ActivityResultContracts.StartActivityForResult(),
-            result -> {
-                if (result.getResultCode() == RESULT_OK && result.getData() != null) {
-                    Uri imageUri = result.getData().getData();
-                    if (imageUri != null) {
-                        loadImageFromUri(imageUri, currentImageTarget);
+                new ActivityResultContracts.StartActivityForResult(),
+                result -> {
+                    if (result.getResultCode() == RESULT_OK && result.getData() != null) {
+                        Uri imageUri = result.getData().getData();
+                        if (imageUri != null) {
+                            loadImageFromUri(imageUri, currentImageTarget);
+                        }
                     }
                 }
-            }
         );
 
         permissionLauncher = registerForActivityResult(
@@ -617,6 +620,43 @@ public class MainActivity extends AppCompatActivity implements SavedFacesAdapter
         SwitchCompat switchColorFilter = dialogView.findViewById(R.id.switchColorFilter);
         SwitchCompat switchLayoutSelector = dialogView.findViewById(R.id.switchLayoutSelector);
 
+        // Printer settings
+        RadioGroup radioPrintMethod = dialogView.findViewById(R.id.radioPrintMethod);
+        EditText editBridgeUrl = dialogView.findViewById(R.id.editBridgeUrl);
+        MaterialButton btnTestPrinter = dialogView.findViewById(R.id.btnTestPrinter);
+        TextView txtPrintStatus = dialogView.findViewById(R.id.txtPrintStatus);
+
+        boolean useBridge = printManager.getMethod() == PrintManager.Method.PC_BRIDGE;
+        radioPrintMethod.check(useBridge ? R.id.radioPrintBridge : R.id.radioPrintNative);
+        editBridgeUrl.setText(printManager.getBridgeUrl());
+        editBridgeUrl.setEnabled(useBridge);
+        btnTestPrinter.setEnabled(useBridge);
+
+        radioPrintMethod.setOnCheckedChangeListener((group, checkedId) -> {
+            boolean bridge = checkedId == R.id.radioPrintBridge;
+            printManager.setMethod(bridge ? PrintManager.Method.PC_BRIDGE : PrintManager.Method.NATIVE_ANDROID);
+            editBridgeUrl.setEnabled(bridge);
+            btnTestPrinter.setEnabled(bridge);
+        });
+
+        btnTestPrinter.setOnClickListener(v -> {
+            String url = PrintManager.normalizeUrl(editBridgeUrl.getText().toString());
+            editBridgeUrl.setText(url);
+            printManager.setBridgeUrl(url);
+            txtPrintStatus.setText("Testing " + url + " ...");
+            printManager.testConnection(url, new PrintManager.Callback() {
+                @Override
+                public void onSuccess() {
+                    txtPrintStatus.setText("Bridge reachable");
+                }
+
+                @Override
+                public void onError(String message) {
+                    txtPrintStatus.setText(message);
+                }
+            });
+        });
+
         switchOnlineAdmin.setVisibility(isFaceSwapMode ? View.VISIBLE : View.GONE);
 
         //Spinner spinnerFilter = dialogView.findViewById(R.id.spinnerFilter);
@@ -723,6 +763,8 @@ public class MainActivity extends AppCompatActivity implements SavedFacesAdapter
 
                     dialog.dismiss();
                 })
+                .setOnDismissListener(d ->
+                        printManager.setBridgeUrl(editBridgeUrl.getText().toString()))
                 .show();
     }
 
@@ -994,11 +1036,11 @@ public class MainActivity extends AppCompatActivity implements SavedFacesAdapter
                 runOnUiThread(() -> {
                     hideOverlay();
                     showError("Failed to load models.\n\n" +
-                        "Please check:\n" +
-                        "1. Internet connection is active\n" +
-                        "2. At least 800MB free storage\n" +
-                        "3. Firewall allows connections to HuggingFace\n\n" +
-                        "Error: " + e.getMessage());
+                            "Please check:\n" +
+                            "1. Internet connection is active\n" +
+                            "2. At least 800MB free storage\n" +
+                            "3. Firewall allows connections to HuggingFace\n\n" +
+                            "Error: " + e.getMessage());
                 });
             }
         });
@@ -1186,17 +1228,17 @@ public class MainActivity extends AppCompatActivity implements SavedFacesAdapter
     private void showAddSavedFaceSourceDialog() {
         String[] options = {"Local Gallery Image", "Image URL"};
         new AlertDialog.Builder(this)
-            .setTitle("Add Face to Library")
-            .setItems(options, (dialog, which) -> {
-                if (which == 0) {
-                    currentImageTarget = ImagePickerTarget.ADD_SAVED_FACE;
-                    openImagePicker();
-                } else {
-                    currentImageTarget = ImagePickerTarget.ADD_SAVED_FACE;
-                    showUrlInputDialog();
-                }
-            })
-            .show();
+                .setTitle("Add Face to Library")
+                .setItems(options, (dialog, which) -> {
+                    if (which == 0) {
+                        currentImageTarget = ImagePickerTarget.ADD_SAVED_FACE;
+                        openImagePicker();
+                    } else {
+                        currentImageTarget = ImagePickerTarget.ADD_SAVED_FACE;
+                        showUrlInputDialog();
+                    }
+                })
+                .show();
     }
 
     private void showUrlInputDialog() {
@@ -1253,9 +1295,9 @@ public class MainActivity extends AppCompatActivity implements SavedFacesAdapter
         executorService.execute(() -> {
             try {
                 FutureTarget<Bitmap> futureTarget = Glide.with(this)
-                    .asBitmap()
-                    .load(url)
-                    .submit();
+                        .asBitmap()
+                        .load(url)
+                        .submit();
 
                 Bitmap bitmap = futureTarget.get();
 
@@ -1354,23 +1396,23 @@ public class MainActivity extends AppCompatActivity implements SavedFacesAdapter
         }
 
         new AlertDialog.Builder(this)
-            .setTitle("Select Face to Save")
-            .setItems(items, (dialog, which) -> {
-                showOverlay("Adding Face to Library", "Extracting face features...");
-                executorService.execute(() -> {
-                    try {
-                        extractAndPromptSaveFace(bitmap, faces.get(which));
-                    } catch (Exception e) {
-                        e.printStackTrace();
-                        runOnUiThread(() -> {
-                            hideOverlay();
-                            showError("Failed to extract face: " + e.getMessage());
-                        });
-                    }
-                });
-            })
-            .setNegativeButton("Cancel", null)
-            .show();
+                .setTitle("Select Face to Save")
+                .setItems(items, (dialog, which) -> {
+                    showOverlay("Adding Face to Library", "Extracting face features...");
+                    executorService.execute(() -> {
+                        try {
+                            extractAndPromptSaveFace(bitmap, faces.get(which));
+                        } catch (Exception e) {
+                            e.printStackTrace();
+                            runOnUiThread(() -> {
+                                hideOverlay();
+                                showError("Failed to extract face: " + e.getMessage());
+                            });
+                        }
+                    });
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
     }
 
     private void extractAndPromptSaveFace(Bitmap bitmap, FaceDetector.Face face) throws Exception {
@@ -1462,16 +1504,16 @@ public class MainActivity extends AppCompatActivity implements SavedFacesAdapter
     @Override
     public void onDeleteFace(SavedFace face) {
         new AlertDialog.Builder(this)
-            .setTitle("Delete Face")
-            .setMessage("Are you sure you want to delete '" + face.getName() + "' from your face library?")
-            .setPositiveButton("Delete", (dialog, which) -> {
-                executorService.execute(() -> {
-                    libraryManager.deleteFace(face.getId());
-                    runOnUiThread(this::loadSavedFaces);
-                });
-            })
-            .setNegativeButton("Cancel", null)
-            .show();
+                .setTitle("Delete Face")
+                .setMessage("Are you sure you want to delete '" + face.getName() + "' from your face library?")
+                .setPositiveButton("Delete", (dialog, which) -> {
+                    executorService.execute(() -> {
+                        libraryManager.deleteFace(face.getId());
+                        runOnUiThread(this::loadSavedFaces);
+                    });
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
     }
 
     private void detectTargetFacesAsync(Bitmap bitmap) {
@@ -1617,20 +1659,20 @@ public class MainActivity extends AppCompatActivity implements SavedFacesAdapter
     private void processFaceFusion() {
         if (sourceBitmap == null || targetBitmap == null) {
             Toast.makeText(this, "Please select both source and target images",
-                Toast.LENGTH_SHORT).show();
+                    Toast.LENGTH_SHORT).show();
             return;
         }
 
         if (processor == null) {
             Toast.makeText(this, "Models are still loading, please wait",
-                Toast.LENGTH_SHORT).show();
+                    Toast.LENGTH_SHORT).show();
             return;
         }
 
         final Set<Integer> selectedFaceIndices = targetImageView.getSelectedFaceIndices();
         if (selectedFaceIndices == null || selectedFaceIndices.isEmpty()) {
             Toast.makeText(this, "Please select at least one target face to swap",
-                Toast.LENGTH_SHORT).show();
+                    Toast.LENGTH_SHORT).show();
             return;
         }
 
@@ -1781,7 +1823,7 @@ public class MainActivity extends AppCompatActivity implements SavedFacesAdapter
         Map<Integer, SavedFace> selectedMapping = targetMappingAdapter.getSelectedMapping();
         if (selectedMapping.isEmpty()) {
             Toast.makeText(this, "Please select at least one face from your library to swap into the target picture",
-                Toast.LENGTH_LONG).show();
+                    Toast.LENGTH_LONG).show();
             return;
         }
 
@@ -2297,10 +2339,10 @@ public class MainActivity extends AppCompatActivity implements SavedFacesAdapter
                 return new LayoutSpec(R.layout.layout_template_f, 600, 1800);
             case LAYOUT_G:
                 return new LayoutSpec(R.layout.layout_template_g, 600, 1800);
-            case LAYOUT_H:
+            /*case LAYOUT_H:
                 return new LayoutSpec(R.layout.layout_template_h, 1800, 600);
             case LAYOUT_I:
-                return new LayoutSpec(R.layout.layout_template_i, 1800, 1200);
+                //return new LayoutSpec(R.layout.layout_template_i, 1800, 1200);
             case LAYOUT_J:
                 //return new LayoutSpec(R.layout.layout_template_j, 1800, 1200);
             case LAYOUT_K:
@@ -2312,7 +2354,7 @@ public class MainActivity extends AppCompatActivity implements SavedFacesAdapter
             case LAYOUT_N:
                 //return new LayoutSpec(R.layout.layout_template_n, 1800, 1200);
             case LAYOUT_O:
-                //return new LayoutSpec(R.layout.layout_template_o, 1200, 1800);
+                //return new LayoutSpec(R.layout.layout_template_o, 1200, 1800);*/
             default:
                 return null;
         }
@@ -2468,7 +2510,7 @@ public class MainActivity extends AppCompatActivity implements SavedFacesAdapter
 
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
             if (ContextCompat.checkSelfPermission(this, Manifest.permission.WRITE_EXTERNAL_STORAGE)
-                != PackageManager.PERMISSION_GRANTED) {
+                    != PackageManager.PERMISSION_GRANTED) {
                 permissionLauncher.launch(new String[]{Manifest.permission.WRITE_EXTERNAL_STORAGE});
                 return;
             }
@@ -2490,7 +2532,7 @@ public class MainActivity extends AppCompatActivity implements SavedFacesAdapter
                     out.close();
 
                     runOnUiThread(() ->
-                        Toast.makeText(this, "Image saved to Pictures folder", Toast.LENGTH_LONG).show()
+                            Toast.makeText(this, "Image saved to Pictures folder", Toast.LENGTH_LONG).show()
                     );
                 }
             } catch (Exception e) {
@@ -2517,7 +2559,7 @@ public class MainActivity extends AppCompatActivity implements SavedFacesAdapter
                 out.close();
 
                 Uri contentUri = FileProvider.getUriForFile(
-                    this, getPackageName() + ".fileprovider", shareFile);
+                        this, getPackageName() + ".fileprovider", shareFile);
 
                 runOnUiThread(() -> {
                     Intent shareIntent = new Intent(Intent.ACTION_SEND);
@@ -2539,9 +2581,22 @@ public class MainActivity extends AppCompatActivity implements SavedFacesAdapter
             return;
         }
 
-        androidx.print.PrintHelper photoPrinter = new androidx.print.PrintHelper(this);
-        photoPrinter.setScaleMode(androidx.print.PrintHelper.SCALE_MODE_FIT);
-        photoPrinter.printBitmap("FaceFusion_Result", resultBitmap);
+        btnPrintResult.setEnabled(false);
+        Toast.makeText(this, "Sending to printer...", Toast.LENGTH_SHORT).show();
+
+        printManager.print(this, resultBitmap, new PrintManager.Callback() {
+            @Override
+            public void onSuccess() {
+                btnPrintResult.setEnabled(true);
+                Toast.makeText(MainActivity.this, "Print job sent", Toast.LENGTH_LONG).show();
+            }
+
+            @Override
+            public void onError(String message) {
+                btnPrintResult.setEnabled(true);
+                showError(message);
+            }
+        });
     }
 
     private void startCamera() {
@@ -2903,7 +2958,7 @@ public class MainActivity extends AppCompatActivity implements SavedFacesAdapter
     private void requestPermissions() {
         List<String> permissionsNeeded = new ArrayList<>();
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.INTERNET)
-            != PackageManager.PERMISSION_GRANTED) {
+                != PackageManager.PERMISSION_GRANTED) {
             permissionsNeeded.add(Manifest.permission.INTERNET);
         }
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA)
@@ -2922,10 +2977,10 @@ public class MainActivity extends AppCompatActivity implements SavedFacesAdapter
 
     private void showError(String message) {
         new AlertDialog.Builder(this)
-            .setTitle("Error")
-            .setMessage(message)
-            .setPositiveButton("OK", null)
-            .show();
+                .setTitle("Error")
+                .setMessage(message)
+                .setPositiveButton("OK", null)
+                .show();
     }
 
     @Override
