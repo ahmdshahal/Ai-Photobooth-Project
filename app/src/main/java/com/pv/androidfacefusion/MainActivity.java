@@ -70,8 +70,6 @@ import androidx.recyclerview.widget.GridLayoutManager;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
-import com.arthenica.ffmpegkit.FFmpegKit;
-import com.arthenica.ffmpegkit.ReturnCode;
 import com.bumptech.glide.Glide;
 import com.bumptech.glide.request.FutureTarget;
 import com.google.android.material.button.MaterialButton;
@@ -103,14 +101,9 @@ public class MainActivity extends AppCompatActivity implements SavedFacesAdapter
 
     private static final String TAG = "MainActivity";
 
-    // RunPod API
-    private static final String RUNPOD_API_KEY = BuildConfig.RUNPOD_API_KEY;
-    private static final String RUNPOD_ENDPOINT_ID = BuildConfig.RUNPOD_ENDPOINT_ID;
-
-    private Handler pollHandler = new Handler(Looper.getMainLooper());
-    private Runnable pollRunnable;
-    private int pollCount = 0;
-    private final int MAX_POLL_ATTEMPTS = 150;
+    // Feature helpers (see RunPodSwapController, BoomerangGenerator, PrintManager)
+    private RunPodSwapController onlineSwapController;
+    private BoomerangGenerator boomerangGenerator;
 
     private enum ImagePickerTarget {
         STANDARD_SOURCE,
@@ -448,6 +441,46 @@ public class MainActivity extends AppCompatActivity implements SavedFacesAdapter
 
         executorService = Executors.newSingleThreadExecutor();
         printManager = new PrintManager(getApplicationContext());
+        boomerangGenerator = new BoomerangGenerator(this, executorService);
+        onlineSwapController = new RunPodSwapController(executorService, new RunPodSwapController.Listener() {
+            @Override
+            public void onJobStarted() {
+                animVideoContainer.setVisibility(View.VISIBLE);
+                startAnimationVideo();
+            }
+
+            @Override
+            public void onCompleted(Bitmap result) {
+                resultBitmap = result;
+                originResultBitmap = result;
+                resultImageView.setImageBitmap(result);
+
+                hideOverlay();
+                cameraCard.setVisibility(View.GONE);
+                stopCamera();
+
+                btnProcess.setEnabled(true);
+                btnProcess.setVisibility(View.GONE);
+                resultCard.setVisibility(View.VISIBLE);
+                btnReset.setVisibility(View.VISIBLE);
+
+                stopAnimationVideo();
+                animVideoContainer.setVisibility(View.GONE);
+
+                processCapturedPhoto();
+
+                Toast.makeText(MainActivity.this, "Face swap completed!", Toast.LENGTH_SHORT).show();
+            }
+
+            @Override
+            public void onError(String message) {
+                hideOverlay();
+                btnProcess.setEnabled(true);
+                stopAnimationVideo();
+                animVideoContainer.setVisibility(View.GONE);
+                Toast.makeText(MainActivity.this, message, Toast.LENGTH_LONG).show();
+            }
+        });
 
         // Launchers
         imagePickerLauncher = registerForActivityResult(
@@ -1875,186 +1908,7 @@ public class MainActivity extends AppCompatActivity implements SavedFacesAdapter
             return;
         }
 
-        executorService.execute(() -> {
-            try {
-                // Resize photo from the camera
-                Bitmap processedSource = sourceBitmap;
-                if (processedSource.getWidth() > 1024 || processedSource.getHeight() > 1024) {
-                    processedSource = ImageUtils.resizeImage(processedSource, 1024);
-                }
-
-                // Covert target and source bitmap to Base64
-                String targetBase64 = ImageUtils.bitmapToBase64(targetBitmap);
-                String sourceBase64 = ImageUtils.bitmapToBase64(processedSource);
-
-                RunPodModels.Request request = new RunPodModels.Request(sourceBase64, targetBase64);
-                String authHeader = "Bearer " + RUNPOD_API_KEY;
-
-                // Call API /run to create a job
-                ApiClient.getRunPodApi().startJob(RUNPOD_ENDPOINT_ID, authHeader, request)
-                        .enqueue(new retrofit2.Callback<RunPodModels.Response>() {
-                            @Override
-                            public void onResponse(retrofit2.Call<RunPodModels.Response> call, retrofit2.Response<RunPodModels.Response> response) {
-                                if (response.isSuccessful() && response.body() != null) {
-                                    String jobId = response.body().id;
-                                    if (jobId != null && !jobId.isEmpty()) {
-                                        startPollingStatus(jobId);
-                                        Log.i("Run Pod", "Job ID received: " + jobId);
-                                        Log.i("Run Pod", "Job already started");
-
-                                        // UI - Show loading bar
-                                        runOnUiThread(() -> {
-                                            animVideoContainer.setVisibility(View.VISIBLE);
-                                            startAnimationVideo();
-                                        });
-                                    } else {
-                                        runOnUiThread(() -> {
-                                            stopAnimationVideo();
-                                            animVideoContainer.setVisibility(View.GONE);
-                                            Toast.makeText(MainActivity.this, "Failed get Job ID", Toast.LENGTH_SHORT).show();
-                                        });
-                                    }
-                                } else {
-                                    runOnUiThread(() -> {
-                                        stopAnimationVideo();
-                                        animVideoContainer.setVisibility(View.GONE);
-                                        Toast.makeText(MainActivity.this, "Error Server: " + response.code(), Toast.LENGTH_SHORT).show();
-                                    });
-                                }
-                            }
-
-                            @Override
-                            public void onFailure(retrofit2.Call<RunPodModels.Response> call, Throwable t) {
-                                runOnUiThread(() -> {
-                                    stopAnimationVideo();
-                                    animVideoContainer.setVisibility(View.GONE);
-                                    Toast.makeText(MainActivity.this, "Connection Failed: " + t.getMessage(), Toast.LENGTH_SHORT).show();
-                                });
-                            }
-                        });
-
-            } catch (Exception e) {
-                e.printStackTrace();
-                runOnUiThread(() -> {
-                    stopAnimationVideo();
-                    animVideoContainer.setVisibility(View.GONE);
-                    Toast.makeText(MainActivity.this, "There's an error while processing: " + e.getMessage(), Toast.LENGTH_SHORT).show();
-                });
-            }
-        });
-    }
-
-    // Polling to check status (Each 2 seconds)
-    private void startPollingStatus(String jobId) {
-        pollCount = 0;
-        String authHeader = "Bearer " + RUNPOD_API_KEY;
-
-        pollRunnable = new Runnable() {
-            @Override
-            public void run() {
-                pollCount++;
-                if (pollCount > MAX_POLL_ATTEMPTS) {
-                    Log.d("Run Pod", "Process takes to long");
-                    stopPolling();
-
-                    runOnUiThread(() -> {
-                        // UI
-                        hideOverlay();
-                        btnProcess.setEnabled(true);
-                        stopAnimationVideo();
-                        animVideoContainer.setVisibility(View.GONE);
-                        Toast.makeText(MainActivity.this, "The process takes to long (Timeout)", Toast.LENGTH_SHORT).show();
-                    });
-                    return;
-                }
-
-                ApiClient.getRunPodApi().checkStatus(RUNPOD_ENDPOINT_ID, jobId, authHeader)
-                        .enqueue(new retrofit2.Callback<RunPodModels.Response>() {
-                            @Override
-                            public void onResponse(retrofit2.Call<RunPodModels.Response> call, retrofit2.Response<RunPodModels.Response> response) {
-                                if (response.isSuccessful() && response.body() != null) {
-                                    String status = response.body().status;
-
-                                    if ("COMPLETED".equalsIgnoreCase(status)) {
-                                        stopPolling();
-                                        if (response.body().output != null && response.body().output.image != null) {
-                                            // SUCCEED! Decode result Base64
-                                            Bitmap result = ImageUtils.base64ToBitmap(response.body().output.image);
-                                            resultBitmap = result;
-                                            originResultBitmap = result;
-                                            Log.i("Run Pod", "Face swap completed!");
-
-                                            runOnUiThread(() -> {
-                                                // Show to Image View
-                                                resultImageView.setImageBitmap(result);
-
-                                                // UI
-                                                hideOverlay();
-                                                cameraCard.setVisibility(View.GONE);
-                                                stopCamera();
-
-                                                btnProcess.setEnabled(true);
-                                                btnProcess.setVisibility(View.GONE);
-                                                resultCard.setVisibility(View.VISIBLE);
-                                                btnReset.setVisibility(View.VISIBLE);
-
-                                                stopAnimationVideo();
-                                                animVideoContainer.setVisibility(View.GONE);
-
-                                                if (originResultBitmap != null) {
-                                                    processCapturedPhoto();
-                                                }
-
-                                                Toast.makeText(MainActivity.this, "Face swap completed!", Toast.LENGTH_SHORT).show();
-                                            });
-                                        }
-                                    } else if ("FAILED".equalsIgnoreCase(status) || "CANCELLED".equalsIgnoreCase(status)) {
-                                        stopPolling();
-                                        String errorMsg = (response.body().output != null) ? response.body().output.error : "Failed to process";
-                                        Log.e("Run Pod", "Face swap online failed: " + errorMsg);
-
-                                        runOnUiThread(() -> {
-                                            // UI
-                                            hideOverlay();
-                                            btnProcess.setEnabled(true);
-                                            stopAnimationVideo();
-                                            animVideoContainer.setVisibility(View.GONE);
-                                            showError("Face swap online failed: " + errorMsg);
-                                        });
-                                    } else {
-                                        // IN_QUEUE or IN_PROGRESS, call again after 2 sec
-                                        Log.i("Run Pod", "Face Swap in progress!");
-                                        pollHandler.postDelayed(pollRunnable, 2000);
-                                    }
-                                } else {
-                                    Log.e("Run Pod", "Response Error: " + response.code() + " - " + response.message());
-                                    stopPolling();
-                                    runOnUiThread(() -> {
-                                        stopAnimationVideo();
-                                        animVideoContainer.setVisibility(View.GONE);
-                                        Toast.makeText(MainActivity.this, "Check Status Error: " + response.code(), Toast.LENGTH_SHORT).show();
-                                    });
-                                }
-                            }
-
-                            @Override
-                            public void onFailure(retrofit2.Call<RunPodModels.Response> call, Throwable t) {
-                                // If connection error when checking, will try again until timeout
-                                Log.e("Run Pod", "Network Failure: " + t.getMessage());
-                                pollHandler.postDelayed(pollRunnable, 2000);
-                            }
-                        });
-
-            }
-        };
-
-        pollHandler.post(pollRunnable);
-    }
-
-    private void stopPolling(){
-        if (pollRunnable != null) {
-            pollHandler.removeCallbacks(pollRunnable);
-        }
+        onlineSwapController.start(sourceBitmap, targetBitmap);
     }
 
     private void setupCameraFilterChips() {
@@ -2342,7 +2196,7 @@ public class MainActivity extends AppCompatActivity implements SavedFacesAdapter
             /*case LAYOUT_H:
                 return new LayoutSpec(R.layout.layout_template_h, 1800, 600);
             case LAYOUT_I:
-                //return new LayoutSpec(R.layout.layout_template_i, 1800, 1200);
+                return new LayoutSpec(R.layout.layout_template_i, 1800, 1200);
             case LAYOUT_J:
                 //return new LayoutSpec(R.layout.layout_template_j, 1800, 1200);
             case LAYOUT_K:
@@ -2390,75 +2244,18 @@ public class MainActivity extends AppCompatActivity implements SavedFacesAdapter
 
         runOnUiThread(() -> showOverlay("Generating Boomerang", "Rendering video MP4..."));
 
-        executorService.execute(() -> {
-            try {
-                File cacheDir = new File(getCacheDir(), "boomerang_frames");
-                if (!cacheDir.exists()) cacheDir.mkdirs();
+        boomerangGenerator.generate(sourcePhotos, new BoomerangGenerator.Callback() {
+            @Override
+            public void onSuccess(File videoFile) {
+                hideOverlay();
+                saveVideoToGallery(videoFile);
+                playBoomerangVideo(videoFile);
+            }
 
-                File[] oldFiles = cacheDir.listFiles();
-                if (oldFiles != null) {
-                    for (File f : oldFiles) f.delete();
-                }
-
-                List<Bitmap> boomerangPattern = new ArrayList<>();
-
-                for (int i = 0; i < sourcePhotos.size(); i++) {
-                    boomerangPattern.add(sourcePhotos.get(i));
-                }
-
-                for (int i = sourcePhotos.size() - 2; i > 0; i--) {
-                    boomerangPattern.add(sourcePhotos.get(i));
-                }
-
-                List<Bitmap> finalSequence = new ArrayList<>();
-                for (int loop = 0; loop < 3; loop++) {
-                    finalSequence.addAll(boomerangPattern);
-                }
-
-                for (int i = 0; i < finalSequence.size(); i++) {
-                    String fileName = String.format("frame_%03d.jpg", i + 1);
-                    File file = new File(cacheDir, fileName);
-                    FileOutputStream fos = new FileOutputStream(file);
-
-                    // Compress to accelerate the render process
-                    Bitmap frameBitmap = finalSequence.get(i);
-                    if (frameBitmap.getWidth() > 1080 || frameBitmap.getHeight() > 1080) {
-                        frameBitmap = ImageUtils.resizeImage(frameBitmap, 1080);
-                    }
-
-                    frameBitmap.compress(Bitmap.CompressFormat.JPEG, 85, fos);
-                    fos.close();
-                }
-
-                String outFileName = "Boomerang_" + System.currentTimeMillis() + ".mp4";
-                File outputDir = getExternalFilesDir(Environment.DIRECTORY_MOVIES);
-                File outputFile = new File(outputDir, outFileName);
-
-                String framesPattern = new File(cacheDir, "frame_%03d.jpg").getAbsolutePath();
-                String command = String.format("-framerate 3 -i %s -vf \"scale=1080:-2\" -c:v libx264 -pix_fmt yuv420p -preset ultrafast %s",
-                        framesPattern, outputFile.getAbsolutePath());
-
-                FFmpegKit.executeAsync(command, session -> {
-                    if (ReturnCode.isSuccess(session.getReturnCode())) {
-                        runOnUiThread(() -> {
-                            hideOverlay();
-                            saveVideoToGallery(outputFile);
-
-                            playBoomerangVideo(outputFile);
-                        });
-                    } else {
-                        runOnUiThread(() -> {
-                            hideOverlay();
-                            Toast.makeText(MainActivity.this, "Failed generate Boomerang", Toast.LENGTH_SHORT).show();
-                        });
-                    }
-                });
-            } catch (Exception e) {
-                e.printStackTrace();
-                runOnUiThread(() -> {
-                    hideOverlay();
-                    showError("Error Boomerang: " + e.getMessage());
-                });
+            @Override
+            public void onError(String message) {
+                hideOverlay();
+                showError(message);
             }
         });
     }
@@ -2988,7 +2785,7 @@ public class MainActivity extends AppCompatActivity implements SavedFacesAdapter
         super.onDestroy();
         executorService.shutdown();
         cameraExecutor.shutdown();
-        stopPolling();
+        onlineSwapController.cancel();
 
         if (faceDetector != null) faceDetector.close();
         if (faceEmbedder != null) faceEmbedder.close();
