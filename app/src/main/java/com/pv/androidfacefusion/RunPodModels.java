@@ -24,6 +24,18 @@ public class RunPodModels {
 
             @SerializedName("output_format")
             public String outputFormat = "JPEG";
+
+            // Multi-face: the worker swaps every face of the source photo (sorted left to right) into the
+            // faces of the template (also left to right) when source_indexes/target_indexes are "-1".
+            @SerializedName("source_indexes")
+            public String sourceIndexes = "-1";
+
+            @SerializedName("target_indexes")
+            public String targetIndexes = "-1";
+
+            // Ignore small faces in the background of the guest photo (percentage of the shorter side).
+            @SerializedName("min_face_size")
+            public float minFaceSize = FaceFusionProcessor.MIN_SOURCE_FACE_PERCENT;
         }
     }
 

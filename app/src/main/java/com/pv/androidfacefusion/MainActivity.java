@@ -5,7 +5,6 @@ import android.app.AlertDialog;
 import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
-import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
@@ -211,22 +210,17 @@ public class MainActivity extends AppCompatActivity implements SavedFacesAdapter
     private static final long MAX_CLICK_INTERVAL_MS = 2000;
     private static final String ADMIN_PASSWORD = "0000";
 
-    // SharedPreferences to save switch online mode status
-    private static final String PREFS_NAME = "AdminPrefs";
+    // Persisted admin settings
+    private AdminSettings adminSettings;
 
     // Camera mode
-    private static final String KEY_CAMERA_MODE = "is_front_camera";
     private boolean isFrontCamera = false;
 
     // Face Swap Mode
-    private static final String KEY_FACESWAP_MODE = "is_faceswap_mode";
     private boolean isFaceSwapMode = true;
-    private static final String KEY_ONLINE_MODE = "is_online_mode";
     private boolean isOnlineMode = false;
 
     // Color Filter
-    private static final String KEY_FILTER = "selected_filter";
-    private static final String KEY_OVERLAY = "selected_overlay";
     private boolean isConfigureColorFilter = false;
     private LinearLayout colorFilterLayout;
     private ChipGroup cameraFilterChipGroup;
@@ -245,7 +239,6 @@ public class MainActivity extends AppCompatActivity implements SavedFacesAdapter
     private int currentFrameResource = 0;
 
     // Layout
-    private static final String KEY_LAYOUT = "selected_layout";
     private boolean isConfigureLayout;
     public enum LayoutType {
         NONE (1),
@@ -335,6 +328,7 @@ public class MainActivity extends AppCompatActivity implements SavedFacesAdapter
 
         libraryManager = new FaceLibraryManager(this);
 
+        adminSettings = new AdminSettings(this);
         loadAdminSettings();
 
         initViews();
@@ -450,13 +444,18 @@ public class MainActivity extends AppCompatActivity implements SavedFacesAdapter
             }
 
             @Override
-            public void onCompleted(Bitmap result) {
-                resultBitmap = result;
-                originResultBitmap = result;
-                resultImageView.setImageBitmap(result);
+            public void onCompleted(List<Bitmap> results) {
+                swappedPhotosList.clear();
+                swappedPhotosList.addAll(results);
+
+                // Fallback preview, replaced by processCapturedPhoto() below
+                resultBitmap = results.get(0);
+                originResultBitmap = resultBitmap;
+                resultImageView.setImageBitmap(resultBitmap);
 
                 hideOverlay();
                 cameraCard.setVisibility(View.GONE);
+                multiPhotoTrackerLayout.setVisibility(View.GONE);
                 stopCamera();
 
                 btnProcess.setEnabled(true);
@@ -467,9 +466,12 @@ public class MainActivity extends AppCompatActivity implements SavedFacesAdapter
                 stopAnimationVideo();
                 animVideoContainer.setVisibility(View.GONE);
 
+                // Apply color filter + layout to the swapped photos
                 processCapturedPhoto();
 
                 Toast.makeText(MainActivity.this, "Face swap completed!", Toast.LENGTH_SHORT).show();
+
+                generateBoomerang(swappedPhotosList);
             }
 
             @Override
@@ -550,7 +552,9 @@ public class MainActivity extends AppCompatActivity implements SavedFacesAdapter
                     filterTemplates("CITY");
                 } else if (checkedId == R.id.chipCommand) {
                     filterTemplates("COMMAND");
-                }
+                } /*else if (checkedId == R.id.chipTrio) {
+                    filterTemplates("TRIO");
+                }*/
             }
         });
 
@@ -706,15 +710,9 @@ public class MainActivity extends AppCompatActivity implements SavedFacesAdapter
             isFaceSwapMode = isChecked;
             isOnlineMode = isFaceSwapMode && isOnlineMode;
 
-            // Save status to SharedPreferences
-            getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
-                    .edit()
-                    .putBoolean(KEY_FACESWAP_MODE, isChecked)
-                    .apply();
-            getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
-                    .edit()
-                    .putBoolean(KEY_ONLINE_MODE, isOnlineMode)
-                    .apply();
+            // Save status
+            adminSettings.setFaceSwapMode(isChecked);
+            adminSettings.setOnlineMode(isOnlineMode);
 
             switchOnlineAdmin.setVisibility(isFaceSwapMode ? View.VISIBLE : View.GONE);
 
@@ -726,11 +724,8 @@ public class MainActivity extends AppCompatActivity implements SavedFacesAdapter
         switchOnlineAdmin.setOnCheckedChangeListener((buttonView, isChecked) -> {
             isOnlineMode = isChecked;
 
-            // Save status to SharedPreferences
-            getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
-                    .edit()
-                    .putBoolean(KEY_ONLINE_MODE, isChecked)
-                    .apply();
+            // Save status
+            adminSettings.setOnlineMode(isChecked);
 
             Toast.makeText(this, "Swap Mode Changed to: " + (isChecked ? "ONLINE" : "OFFLINE"), Toast.LENGTH_SHORT).show();
         });
@@ -739,11 +734,8 @@ public class MainActivity extends AppCompatActivity implements SavedFacesAdapter
             isFrontCamera = isChecked;
             stopCamera();
 
-            // Save status to Shared Preferences
-            getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
-                    .edit()
-                    .putBoolean(KEY_CAMERA_MODE, isChecked)
-                    .apply();
+            // Save status
+            adminSettings.setFrontCamera(isChecked);
 
             startCamera();
 
@@ -859,37 +851,16 @@ public class MainActivity extends AppCompatActivity implements SavedFacesAdapter
         resultImageView.setVisibility(View.VISIBLE);
     }
 
-    private void saveAdminSettings(int selectedOverlayResource) {
-        SharedPreferences preferences = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
-        SharedPreferences.Editor editor = preferences.edit();
-
-        // Save filter settings
-        //editor.putString(KEY_FILTER, selectedFilter.name());
-
-        // Save overlay settings
-        editor.putInt(KEY_OVERLAY, selectedOverlayResource);
-
-        editor.apply();
-
-        //currentFilter = selectedFilter;
-        currentFrameResource = selectedOverlayResource;
-    }
-
     private void loadAdminSettings() {
-        SharedPreferences preferences = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+        isFaceSwapMode = adminSettings.isFaceSwapMode();
+        isOnlineMode = adminSettings.isOnlineMode();
+        isFrontCamera = adminSettings.isFrontCamera();
 
-        isFaceSwapMode = preferences.getBoolean(KEY_FACESWAP_MODE, true);
-        isOnlineMode = preferences.getBoolean(KEY_ONLINE_MODE, false);
-        isFrontCamera = preferences.getBoolean(KEY_CAMERA_MODE, false);
-
-        String filterName = preferences.getString(KEY_FILTER, FilterType.NORMAL.name());
-        currentFilter = FilterType.valueOf(filterName);
-
-        String layoutName = preferences.getString(KEY_LAYOUT, LayoutType.NONE.name());
-        currentLayout = LayoutType.valueOf(layoutName);
+        currentFilter = adminSettings.getFilter();
+        currentLayout = adminSettings.getLayout();
         maxPhotosRequired = currentLayout.getRequiredPhotos();
 
-        currentFrameResource = preferences.getInt(KEY_OVERLAY, 0);
+        currentFrameResource = adminSettings.getOverlayResource();
     }
 
     private void filterTemplates(String category) {
@@ -948,6 +919,10 @@ public class MainActivity extends AppCompatActivity implements SavedFacesAdapter
         templateList.add(new TemplateItem(R.drawable.command_5, "COMMAND", "Orbit Deck Explorer 2"));
         templateList.add(new TemplateItem(R.drawable.command_6, "COMMAND", "Silver Blazer Director 2"));
         templateList.add(new TemplateItem(R.drawable.command_7, "COMMAND", "White Suit Strategist 2"));
+
+        // TRIO
+        templateList.add(new TemplateItem(R.drawable.trio_cyberpunk, "TRIO", "Trio Cyberpunk"));
+        templateList.add(new TemplateItem(R.drawable.trio_female_cyberpunk, "TRIO", "Trio Female Cyberpunk"));
     }
 
     private void loadSavedFaces() {
@@ -1780,23 +1755,25 @@ public class MainActivity extends AppCompatActivity implements SavedFacesAdapter
                     startAnimationVideo();
                 });
 
-                // Loop process face swap for each photo
+                // Every guest in the photo is swapped into the template, matched left to right
+                StringBuilder faceCountNotice = new StringBuilder();
                 for (int i = 0; i < capturedPhotosList.size(); i++) {
                     Bitmap currentSource = capturedPhotosList.get(i);
                     Bitmap currentTarget = targetTemplatesList.get(i);
 
-                    // Detect face on the target template
-                    List<FaceDetector.Face> targetFaces = faceDetector.detectFaces(currentTarget);
-                    Set<Integer> allTargetIndices = new HashSet<>();
-                    if (targetFaces != null) {
-                        for (int j = 0; j < targetFaces.size(); j++) {
-                            allTargetIndices.add(j);
-                        }
-                    }
+                    FaceFusionProcessor.GroupResult group =
+                            processor.processFaceFusionGroup(currentSource, currentTarget);
 
-                    Bitmap swappedResult = currentSource;
-                    if (!allTargetIndices.isEmpty()) {
-                        swappedResult = processor.processFaceFusion(currentSource, currentTarget, allTargetIndices);
+                    // Template without any detectable face: keep the raw photo (previous behaviour)
+                    Bitmap swappedResult = (group.bitmap != null) ? group.bitmap : currentSource;
+
+                    if (group.targetFaces > 0 && group.swapped < group.targetFaces) {
+                        String prefix = capturedPhotosList.size() > 1 ? "Photo " + (i + 1) + ": " : "";
+                        faceCountNotice.append(prefix)
+                                .append("template has ").append(group.targetFaces)
+                                .append(" faces but only ").append(group.sourceFaces)
+                                .append(group.sourceFaces == 1 ? " person was" : " people were")
+                                .append(" detected.\n");
                     }
 
                     swappedPhotosList.add(swappedResult);
@@ -1825,6 +1802,9 @@ public class MainActivity extends AppCompatActivity implements SavedFacesAdapter
                         processCapturedPhoto();
                     }
                     Toast.makeText(this, "Multi Face Swap (Offline) completed!", Toast.LENGTH_SHORT).show();
+                    if (faceCountNotice.length() > 0) {
+                        Toast.makeText(this, faceCountNotice.toString().trim(), Toast.LENGTH_LONG).show();
+                    }
 
                     generateBoomerang(swappedPhotosList);
                 });
@@ -1902,13 +1882,20 @@ public class MainActivity extends AppCompatActivity implements SavedFacesAdapter
     }
 
     private void processOnlineFaceSwap() {
-        if (sourceBitmap == null || targetBitmap == null) {
-            Toast.makeText(this, "Please select both source and target images",
-                    Toast.LENGTH_SHORT).show();
+        if (capturedPhotosList.isEmpty() || targetTemplatesList.size() < capturedPhotosList.size()) {
+            Toast.makeText(this, "Photo or template data is empty", Toast.LENGTH_SHORT).show();
             return;
         }
 
-        onlineSwapController.start(sourceBitmap, targetBitmap);
+        // Same flow as the offline multi-photo swap: swap every captured photo with its own
+        // template, then render the layout (+ color filter) from swappedPhotosList.
+        swappedPhotosList.clear();
+        btnProcess.setEnabled(false);
+        resultCard.setVisibility(View.GONE);
+
+        onlineSwapController.startBatch(
+                new ArrayList<>(capturedPhotosList),
+                new ArrayList<>(targetTemplatesList.subList(0, capturedPhotosList.size())));
     }
 
     private void setupCameraFilterChips() {
@@ -1931,10 +1918,7 @@ public class MainActivity extends AppCompatActivity implements SavedFacesAdapter
             chip.setOnClickListener(v -> {
                 currentFilter = filter;
 
-                getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
-                        .edit()
-                        .putString(KEY_FILTER, filter.name())
-                        .apply();
+                adminSettings.setFilter(filter);
 
                 if (originResultBitmap != null) {
                     processCapturedPhoto();
@@ -1980,10 +1964,7 @@ public class MainActivity extends AppCompatActivity implements SavedFacesAdapter
                     updateThumbnailUI();
                 }
 
-                getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
-                        .edit()
-                        .putString(KEY_LAYOUT, layout.name())
-                        .apply();
+                adminSettings.setLayout(layout);
 
                 Toast.makeText(MainActivity.this, "Layout switched to: " + layout.name(), Toast.LENGTH_SHORT).show();
             });
@@ -2175,6 +2156,7 @@ public class MainActivity extends AppCompatActivity implements SavedFacesAdapter
     private LayoutSpec getLayoutSpec (LayoutType type) {
         switch (type) {
             case NONE:
+                return null;
             case NEWSPAPER:
                 return new LayoutSpec(R.layout.layout_template_newspaper, 1200, 1800);
             case MAGAZINE:

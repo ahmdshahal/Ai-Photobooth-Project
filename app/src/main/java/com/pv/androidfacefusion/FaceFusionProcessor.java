@@ -4,6 +4,7 @@ import android.graphics.Bitmap;
 import android.graphics.RectF;
 import android.util.Log;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -13,7 +14,7 @@ import java.util.Set;
  */
 public class FaceFusionProcessor {
     private static final String TAG = "FaceFusionProcessor";
-    
+
     private FaceDetector faceDetector;
     private FaceEmbedder faceEmbedder;
     private FaceSwapper faceSwapper;
@@ -144,29 +145,29 @@ public class FaceFusionProcessor {
         Log.d(TAG, "Starting face fusion process for target face index: " + targetFaceIndex);
         Log.d(TAG, "Source image size: " + sourceImage.getWidth() + "x" + sourceImage.getHeight());
         Log.d(TAG, "Target image size: " + targetImage.getWidth() + "x" + targetImage.getHeight());
-        
+
         // Step 1: Detect faces in source image
         Log.d(TAG, "Detecting faces in source image...");
         List<FaceDetector.Face> sourceFaces = faceDetector.detectFaces(sourceImage);
         Log.d(TAG, "Found " + sourceFaces.size() + " face(s) in source image");
-        
+
         if (sourceFaces.isEmpty()) {
             throw new Exception("No face detected in source image. Please use an image with a clear, frontal face.");
         }
-        
+
         FaceDetector.Face sourceFace = sourceFaces.get(0); // Use first face
         Log.d(TAG, "Source face bbox: " + sourceFace.bbox.toString() + ", score: " + sourceFace.score);
-        
+
         // Step 2: Detect faces in target image
         Log.d(TAG, "Detecting faces in target image...");
         List<FaceDetector.Face> targetFaces = faceDetector.detectFaces(targetImage);
         Log.d(TAG, "Found " + targetFaces.size() + " face(s) in target image");
-        
+
         if (targetFaces.isEmpty()) {
             String suggestion = "";
             if (targetImage.getWidth() < 300 || targetImage.getHeight() < 300) {
-                suggestion = " The target image is quite small (" + targetImage.getWidth() + "x" + 
-                           targetImage.getHeight() + "). Try using a larger image with a clearer face.";
+                suggestion = " The target image is quite small (" + targetImage.getWidth() + "x" +
+                        targetImage.getHeight() + "). Try using a larger image with a clearer face.";
             }
             throw new Exception("No face detected in target image. Please use an image with a clear, frontal face." + suggestion);
         }
@@ -175,35 +176,35 @@ public class FaceFusionProcessor {
             Log.w(TAG, "Target face index " + targetFaceIndex + " out of bounds (found " + targetFaces.size() + " faces), defaulting to 0");
             targetFaceIndex = 0;
         }
-        
+
         FaceDetector.Face targetFace = targetFaces.get(targetFaceIndex);
         Log.d(TAG, "Selected target face " + targetFaceIndex + " bbox: " + targetFace.bbox.toString() + ", score: " + targetFace.score);
-        
+
         // Step 3: Align source face for embedding (112x112 for ArcFace)
         Log.d(TAG, "Aligning source face for recognition...");
         Bitmap alignedSourceFace = ImageUtils.alignFace(sourceImage, sourceFace.landmarks, 112);
-        
+
         // Step 4: Get source face embedding
         Log.d(TAG, "Computing source face embedding...");
         float[] sourceEmbedding = faceEmbedder.getEmbedding(alignedSourceFace);
-        
+
         // Step 5: Align selected target face for swapping (128x128 for INSwapper)
         Log.d(TAG, "Aligning selected target face for swapping...");
         Bitmap alignedTargetFace = ImageUtils.alignFace(targetImage, targetFace.landmarks, 128);
-        
+
         // Step 6: Swap face
         Log.d(TAG, "Swapping face...");
         Bitmap swappedFace = faceSwapper.swapFace(alignedTargetFace, sourceEmbedding, targetImage);
-        
+
         // Step 7: Blend swapped face back using inverse transformation
         Log.d(TAG, "Blending face with inverse transformation...");
         Bitmap result = ImageUtils.blendFaces(targetImage, swappedFace, targetFace.landmarks, 128);
-        
+
         // Cleanup
         alignedSourceFace.recycle();
         alignedTargetFace.recycle();
         swappedFace.recycle();
-        
+
         Log.d(TAG, "Face fusion completed successfully!");
         return result;
     }
@@ -220,35 +221,35 @@ public class FaceFusionProcessor {
      */
     public Bitmap processFaceFusionMultiple(Bitmap sourceImage, Bitmap targetImage) throws Exception {
         Log.d(TAG, "Starting multiple face fusion process...");
-        
+
         // Detect source face
         List<FaceDetector.Face> sourceFaces = faceDetector.detectFaces(sourceImage);
         if (sourceFaces.isEmpty()) {
             throw new Exception("No face detected in source image");
         }
         FaceDetector.Face sourceFace = sourceFaces.get(0);
-        
+
         // Align source face and extract embedding (no cropping)
         Bitmap alignedSourceFace = ImageUtils.alignFace(sourceImage, sourceFace.landmarks, 112);
         float[] sourceEmbedding = faceEmbedder.getEmbedding(alignedSourceFace);
-        
+
         // Detect all target faces
         List<FaceDetector.Face> targetFaces = faceDetector.detectFaces(targetImage);
         if (targetFaces.isEmpty()) {
             throw new Exception("No face detected in target image");
         }
-        
+
         Bitmap result = targetImage.copy(Bitmap.Config.ARGB_8888, true);
-        
+
         // Swap all detected faces
         for (int i = 0; i < targetFaces.size(); i++) {
             Log.d(TAG, "Processing target face " + (i + 1) + " of " + targetFaces.size());
             FaceDetector.Face targetFace = targetFaces.get(i);
-            
+
             // Align target face for swapping (no cropping)
             Bitmap alignedTargetFace = ImageUtils.alignFace(result, targetFace.landmarks, 128);
             Bitmap swappedFace = faceSwapper.swapFace(alignedTargetFace, sourceEmbedding, result);
-            
+
             // Blend back with inverse transformation
             Bitmap blended = ImageUtils.blendFaces(result, swappedFace, targetFace.landmarks, 128);
             if (result != targetImage) {
@@ -259,10 +260,129 @@ public class FaceFusionProcessor {
             alignedTargetFace.recycle();
             swappedFace.recycle();
         }
-        
+
         alignedSourceFace.recycle();
-        
+
         Log.d(TAG, "Multiple face fusion completed!");
         return result;
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // Group swap: several people in the photo -> several faces in the template
+    // ---------------------------------------------------------------------------------------
+
+    /**
+     * Faces in the guest photo smaller than this percentage of the photo's shorter side are ignored
+     * (people in the background). Keep in sync with the online worker's "min_face_size".
+     */
+    public static final float MIN_SOURCE_FACE_PERCENT = 10f;
+
+    public static class GroupResult {
+        /** Swapped template, or null when the template has no detectable face. */
+        public final Bitmap bitmap;
+        /** Guest faces that were usable (big enough, at most the number of template faces). */
+        public final int sourceFaces;
+        public final int targetFaces;
+        public final int swapped;
+
+        GroupResult(Bitmap bitmap, int sourceFaces, int targetFaces, int swapped) {
+            this.bitmap = bitmap;
+            this.sourceFaces = sourceFaces;
+            this.targetFaces = targetFaces;
+            this.swapped = swapped;
+        }
+    }
+
+    /**
+     * Swaps every guest in sourceImage into the template, matched by position:
+     * the leftmost guest goes on the leftmost template face, and so on.
+     *
+     * - More template faces than guests: the extra template faces are left untouched.
+     * - More guests than template faces: only the largest N guests are used.
+     * - Small faces in the background of the guest photo are ignored.
+     *
+     * @throws Exception when no face is found in sourceImage (the caller should ask for a retake)
+     */
+    public GroupResult processFaceFusionGroup(Bitmap sourceImage, Bitmap targetImage) throws Exception {
+        List<FaceDetector.Face> allSourceFaces = faceDetector.detectFaces(sourceImage);
+        if (allSourceFaces == null || allSourceFaces.isEmpty()) {
+            throw new Exception("No face detected in source image. Please use an image with a clear, frontal face.");
+        }
+
+        List<FaceDetector.Face> detectedTargets = faceDetector.detectFaces(targetImage);
+        if (detectedTargets == null || detectedTargets.isEmpty()) {
+            return new GroupResult(null, allSourceFaces.size(), 0, 0);
+        }
+
+        List<FaceDetector.Face> targetFaces = new ArrayList<>(detectedTargets);
+        sortLeftToRight(targetFaces);
+
+        List<FaceDetector.Face> guests = selectGuestFaces(allSourceFaces, sourceImage, targetFaces.size());
+        Log.d(TAG, "Group swap: " + guests.size() + " guest face(s) -> " + targetFaces.size() + " template face(s)");
+
+        // Embedding of every guest, computed from the original photo
+        List<float[]> embeddings = new ArrayList<>();
+        for (FaceDetector.Face guest : guests) {
+            Bitmap alignedSource = ImageUtils.alignFace(sourceImage, guest.landmarks, 112);
+            embeddings.add(faceEmbedder.getEmbedding(alignedSource));
+            alignedSource.recycle();
+        }
+
+        int count = Math.min(guests.size(), targetFaces.size());
+        Bitmap result = targetImage.copy(Bitmap.Config.ARGB_8888, true);
+
+        for (int i = 0; i < count; i++) {
+            FaceDetector.Face targetFace = targetFaces.get(i);
+
+            Bitmap alignedTarget = ImageUtils.alignFace(result, targetFace.landmarks, 128);
+            Bitmap swappedFace = faceSwapper.swapFace(alignedTarget, embeddings.get(i), result);
+
+            Bitmap blended = ImageUtils.blendFaces(result, swappedFace, targetFace.landmarks, 128);
+            if (result != targetImage) {
+                result.recycle();
+            }
+            result = blended;
+
+            alignedTarget.recycle();
+            swappedFace.recycle();
+        }
+
+        return new GroupResult(result, guests.size(), targetFaces.size(), count);
+    }
+
+    private static List<FaceDetector.Face> selectGuestFaces(List<FaceDetector.Face> faces, Bitmap image, int maxCount) {
+        float minSide = Math.min(image.getWidth(), image.getHeight()) * MIN_SOURCE_FACE_PERCENT / 100f;
+
+        List<FaceDetector.Face> big = new ArrayList<>();
+        for (FaceDetector.Face face : faces) {
+            if (Math.max(face.bbox.width(), face.bbox.height()) >= minSide) {
+                big.add(face);
+            }
+        }
+
+        // Single guest standing far from the camera: still use the largest face
+        if (big.isEmpty()) {
+            FaceDetector.Face largest = faces.get(0);
+            for (FaceDetector.Face face : faces) {
+                if (area(face) > area(largest)) largest = face;
+            }
+            big.add(largest);
+        }
+
+        big.sort((a, b) -> Float.compare(area(b), area(a)));
+        if (big.size() > maxCount) {
+            big = new ArrayList<>(big.subList(0, maxCount));
+        }
+
+        sortLeftToRight(big);
+        return big;
+    }
+
+    private static float area(FaceDetector.Face face) {
+        return face.bbox.width() * face.bbox.height();
+    }
+
+    private static void sortLeftToRight(List<FaceDetector.Face> faces) {
+        faces.sort((a, b) -> Float.compare(a.bbox.centerX(), b.bbox.centerX()));
     }
 }
