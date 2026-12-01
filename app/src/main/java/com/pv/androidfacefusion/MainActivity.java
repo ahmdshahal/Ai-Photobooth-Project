@@ -552,9 +552,9 @@ public class MainActivity extends AppCompatActivity implements SavedFacesAdapter
                     filterTemplates("CITY");
                 } else if (checkedId == R.id.chipCommand) {
                     filterTemplates("COMMAND");
-                } /*else if (checkedId == R.id.chipTrio) {
+                } else if (checkedId == R.id.chipTrio) {
                     filterTemplates("TRIO");
-                }*/
+                }
             }
         });
 
