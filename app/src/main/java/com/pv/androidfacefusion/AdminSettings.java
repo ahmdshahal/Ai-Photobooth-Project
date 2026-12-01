@@ -16,7 +16,6 @@ public class AdminSettings {
     private static final String KEY_CAMERA_MODE = "is_front_camera";
     private static final String KEY_FILTER = "selected_filter";
     private static final String KEY_LAYOUT = "selected_layout";
-    private static final String KEY_OVERLAY = "selected_overlay";
 
     private final SharedPreferences prefs;
 
@@ -48,16 +47,16 @@ public class AdminSettings {
         prefs.edit().putBoolean(KEY_CAMERA_MODE, value).apply();
     }
 
-    public MainActivity.FilterType getFilter() {
+    public FilterType getFilter() {
         try {
-            return MainActivity.FilterType.valueOf(
-                    prefs.getString(KEY_FILTER, MainActivity.FilterType.NORMAL.name()));
+            return FilterType.valueOf(
+                    prefs.getString(KEY_FILTER, FilterType.NORMAL.name()));
         } catch (IllegalArgumentException e) {
-            return MainActivity.FilterType.NORMAL; // stale value from an older app version
+            return FilterType.NORMAL; // stale value from an older app version
         }
     }
 
-    public void setFilter(MainActivity.FilterType filter) {
+    public void setFilter(FilterType filter) {
         prefs.edit().putString(KEY_FILTER, filter.name()).apply();
     }
 
@@ -72,13 +71,5 @@ public class AdminSettings {
 
     public void setLayout(MainActivity.LayoutType layout) {
         prefs.edit().putString(KEY_LAYOUT, layout.name()).apply();
-    }
-
-    public int getOverlayResource() {
-        return prefs.getInt(KEY_OVERLAY, 0);
-    }
-
-    public void setOverlayResource(int resId) {
-        prefs.edit().putInt(KEY_OVERLAY, resId).apply();
     }
 }

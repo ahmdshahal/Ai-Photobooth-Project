@@ -35,7 +35,11 @@ public class RunPodSwapController {
         /** One swapped bitmap per input photo, same order as the input. */
         void onCompleted(List<Bitmap> results);
 
-        void onError(String message);
+        /**
+         * @param photoIndex index (in the batch) of the photo that failed, or -1 when the failure
+         *                   is not tied to one photo (e.g. the batch could not be started)
+         */
+        void onError(String message, int photoIndex);
     }
 
     private static final String TAG = "RunPod";
@@ -77,7 +81,7 @@ public class RunPodSwapController {
         cancel();
 
         if (sources == null || targets == null || sources.isEmpty() || sources.size() != targets.size()) {
-            mainHandler.post(() -> listener.onError("Photo or template data is invalid."));
+            mainHandler.post(() -> listener.onError("Photo or template data is invalid.", -1));
             return;
         }
 
@@ -100,7 +104,7 @@ public class RunPodSwapController {
             try {
                 executor.execute(() -> job.submit(s, t));
             } catch (RejectedExecutionException e) {
-                fail(mySession, "Face swap could not be started.");
+                fail(mySession, -1, "Face swap could not be started.");
                 return;
             }
         }
@@ -138,11 +142,11 @@ public class RunPodSwapController {
         }
     }
 
-    private void fail(int mySession, String message) {
+    private void fail(int mySession, int photoIndex, String message) {
         mainHandler.post(() -> {
             if (mySession != session || !active) return;
             cancel();
-            listener.onError(message);
+            listener.onError(message, photoIndex);
         });
     }
 
@@ -168,6 +172,10 @@ public class RunPodSwapController {
 
         private String label(String message) {
             return total > 1 ? "Photo " + (index + 1) + ": " + message : message;
+        }
+
+        private void failJob(String message) {
+            fail(mySession, index, label(message));
         }
 
         void cancel() {
@@ -200,13 +208,13 @@ public class RunPodSwapController {
                         if (!isLive()) return;
 
                         if (!response.isSuccessful() || response.body() == null) {
-                            fail(mySession, label("Error Server: " + response.code()));
+                            failJob("Error Server: " + response.code());
                             return;
                         }
 
                         String jobId = response.body().id;
                         if (jobId == null || jobId.isEmpty()) {
-                            fail(mySession, label("Failed get Job ID"));
+                            failJob("Failed get Job ID");
                             return;
                         }
 
@@ -221,12 +229,12 @@ public class RunPodSwapController {
                     @Override
                     public void onFailure(Call<RunPodModels.Response> call, Throwable t) {
                         if (call.isCanceled() || !isLive()) return;
-                        fail(mySession, label("Connection Failed: " + t.getMessage()));
+                        failJob("Connection Failed: " + t.getMessage());
                     }
                 });
             } catch (Exception e) {
                 Log.e(TAG, "Submit error", e);
-                fail(mySession, label("There's an error while processing: " + e.getMessage()));
+                failJob("There's an error while processing: " + e.getMessage());
             }
         }
 
@@ -243,7 +251,7 @@ public class RunPodSwapController {
                     pollCount++;
                     if (pollCount > MAX_POLL_ATTEMPTS) {
                         Log.d(TAG, "Process takes too long");
-                        fail(mySession, label("The process takes too long (Timeout)"));
+                        failJob("The process takes too long (Timeout)");
                         return;
                     }
 
@@ -274,7 +282,7 @@ public class RunPodSwapController {
         private void handleStatus(Response<RunPodModels.Response> response) {
             if (!response.isSuccessful() || response.body() == null) {
                 Log.e(TAG, "Status error: " + response.code() + " - " + response.message());
-                fail(mySession, label("Check Status Error: " + response.code()));
+                failJob("Check Status Error: " + response.code());
                 return;
             }
 
@@ -283,7 +291,7 @@ public class RunPodSwapController {
 
             if ("COMPLETED".equalsIgnoreCase(status)) {
                 if (body.output == null || body.output.image == null) {
-                    fail(mySession, label("The server returned no image."));
+                    failJob("The server returned no image.");
                     return;
                 }
                 decodeResult(body.output.image);
@@ -292,7 +300,7 @@ public class RunPodSwapController {
                 String error = (body.output != null && body.output.error != null)
                         ? body.output.error : "Failed to process";
                 Log.e(TAG, "Face swap online failed: " + error);
-                fail(mySession, label("Face swap online failed: " + error));
+                failJob("Face swap online failed: " + error);
 
             } else {
                 // IN_QUEUE or IN_PROGRESS
@@ -316,14 +324,14 @@ public class RunPodSwapController {
                     mainHandler.post(() -> {
                         if (!isLive()) return;
                         if (result == null) {
-                            fail(mySession, label("Failed to decode the result image."));
+                            failJob("Failed to decode the result image.");
                             return;
                         }
                         onJobDone(mySession, index, result);
                     });
                 });
             } catch (RejectedExecutionException e) {
-                fail(mySession, label("Failed to decode the result image."));
+                failJob("Failed to decode the result image.");
             }
         }
 

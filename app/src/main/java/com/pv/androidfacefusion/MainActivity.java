@@ -10,8 +10,6 @@ import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
 import android.graphics.Color;
-import android.graphics.ColorMatrix;
-import android.graphics.ColorMatrixColorFilter;
 import android.graphics.Paint;
 import android.graphics.PorterDuff;
 import android.graphics.PorterDuffXfermode;
@@ -29,16 +27,12 @@ import android.util.Log;
 import android.view.LayoutInflater;
 import android.view.MotionEvent;
 import android.view.View;
-import android.view.ViewGroup;
-import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
-import android.widget.RadioGroup;
-import android.widget.Spinner;
 import android.widget.TextView;
 import android.widget.Toast;
 import android.widget.VideoView;
@@ -48,7 +42,6 @@ import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.annotation.NonNull;
 import androidx.appcompat.app.AppCompatActivity;
-import androidx.appcompat.widget.SwitchCompat;
 import androidx.camera.core.CameraSelector;
 import androidx.camera.core.ImageCapture;
 import androidx.camera.core.ImageCaptureException;
@@ -208,7 +201,6 @@ public class MainActivity extends AppCompatActivity implements SavedFacesAdapter
     private long lastClickTime = 0;
     private static final int REQUIRED_ADMIN_CLICKS = 5;
     private static final long MAX_CLICK_INTERVAL_MS = 2000;
-    private static final String ADMIN_PASSWORD = "0000";
 
     // Persisted admin settings
     private AdminSettings adminSettings;
@@ -224,19 +216,7 @@ public class MainActivity extends AppCompatActivity implements SavedFacesAdapter
     private boolean isConfigureColorFilter = false;
     private LinearLayout colorFilterLayout;
     private ChipGroup cameraFilterChipGroup;
-    public enum FilterType {
-        NORMAL,
-        GRAYSCALE,
-        SEPIA,
-        INVERT,
-        WARM,
-        BLACK_AND_WHITE,
-        VINTAGE,
-        COOL,
-        VIVID
-    }
     private FilterType currentFilter = FilterType.NORMAL;
-    private int currentFrameResource = 0;
 
     // Layout
     private boolean isConfigureLayout;
@@ -339,7 +319,7 @@ public class MainActivity extends AppCompatActivity implements SavedFacesAdapter
         setupListeners();
         requestPermissions();
         loadSavedFaces();
-        setFaceSwapMode();
+        resetSessionForMode();
         updateThumbnailUI();
     }
 
@@ -475,12 +455,8 @@ public class MainActivity extends AppCompatActivity implements SavedFacesAdapter
             }
 
             @Override
-            public void onError(String message) {
-                hideOverlay();
-                btnProcess.setEnabled(true);
-                stopAnimationVideo();
-                animVideoContainer.setVisibility(View.GONE);
-                Toast.makeText(MainActivity.this, message, Toast.LENGTH_LONG).show();
+            public void onError(String message, int photoIndex) {
+                showSwapFailureDialog(photoIndex, message);
             }
         });
 
@@ -611,189 +587,60 @@ public class MainActivity extends AppCompatActivity implements SavedFacesAdapter
 
                 if (adminClickCount >= REQUIRED_ADMIN_CLICKS) {
                     adminClickCount = 0;
-                    showAdminPasswordDialog();
+                    showAdminDialog();
                 }
             });
         }
     }
 
-    private void showAdminPasswordDialog() {
-        AlertDialog.Builder builder = new AlertDialog.Builder(this);
-        builder.setTitle("Admin Configuration Settings");
-        builder.setMessage("Input password admin:");
+    private void showAdminDialog() {
+        AdminDialogs.State state = new AdminDialogs.State(
+                isFaceSwapMode, isOnlineMode, isFrontCamera, isConfigureColorFilter, isConfigureLayout);
 
-        final EditText input = new EditText(this);
-        input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        input.setHint("Password");
+        AdminDialogs.showPasswordDialog(this, adminSettings, printManager, state, new AdminDialogs.Listener() {
+            @Override
+            public void onFaceSwapModeChanged(boolean enabled) {
+                onlineSwapController.cancel();
+                isFaceSwapMode = enabled;
+                isOnlineMode = enabled && isOnlineMode;
+                resetSessionForMode();
+            }
 
-        // Margin for EditText in the Dialog
-        FrameLayout container = new FrameLayout(this);
-        FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        params.leftMargin = 60;
-        params.rightMargin = 60;
-        input.setLayoutParams(params);
-        container.addView(input);
-        builder.setView(container);
+            @Override
+            public void onOnlineModeChanged(boolean online) {
+                isOnlineMode = online;
+            }
 
-        builder.setPositiveButton("Enter", (dialog, which) -> {
-            String enteredPassword = input.getText().toString().trim();
-            if (ADMIN_PASSWORD.equals(enteredPassword)) {
-                showAdminSettingsDialog();
-            } else {
-                Toast.makeText(this, "Password wrong!", Toast.LENGTH_SHORT).show();
+            @Override
+            public void onCameraChanged(boolean front) {
+                isFrontCamera = front;
+                stopCamera();
+                startCamera();
+            }
+
+            @Override
+            public void onColorFilterPanelToggled(boolean visible) {
+                isConfigureColorFilter = visible;
+                colorFilterLayout.setVisibility(visible ? View.VISIBLE : View.GONE);
+            }
+
+            @Override
+            public void onLayoutPanelToggled(boolean visible) {
+                isConfigureLayout = visible;
+                layoutSelectorLayout.setVisibility(visible ? View.VISIBLE : View.GONE);
+            }
+
+            @Override
+            public void onDone() {
+                if (originResultBitmap != null) {
+                    processCapturedPhoto();
+                }
             }
         });
-
-        builder.setNegativeButton("Cancel", (dialog, which) -> dialog.dismiss());
-        builder.show();
     }
 
-    private void showAdminSettingsDialog() {
-        View dialogView = getLayoutInflater().inflate(R.layout.dialog_admin_settings, null);
-        SwitchCompat switchFaceSwapMode = dialogView.findViewById(R.id.switchFaceSwapMode);
-        SwitchCompat switchOnlineAdmin = dialogView.findViewById(R.id.switchOnlineAdmin);
-        SwitchCompat switchCamera = dialogView.findViewById(R.id.switchCamera);
-        SwitchCompat switchColorFilter = dialogView.findViewById(R.id.switchColorFilter);
-        SwitchCompat switchLayoutSelector = dialogView.findViewById(R.id.switchLayoutSelector);
-
-        // Printer settings
-        RadioGroup radioPrintMethod = dialogView.findViewById(R.id.radioPrintMethod);
-        EditText editBridgeUrl = dialogView.findViewById(R.id.editBridgeUrl);
-        MaterialButton btnTestPrinter = dialogView.findViewById(R.id.btnTestPrinter);
-        TextView txtPrintStatus = dialogView.findViewById(R.id.txtPrintStatus);
-
-        boolean useBridge = printManager.getMethod() == PrintManager.Method.PC_BRIDGE;
-        radioPrintMethod.check(useBridge ? R.id.radioPrintBridge : R.id.radioPrintNative);
-        editBridgeUrl.setText(printManager.getBridgeUrl());
-        editBridgeUrl.setEnabled(useBridge);
-        btnTestPrinter.setEnabled(useBridge);
-
-        radioPrintMethod.setOnCheckedChangeListener((group, checkedId) -> {
-            boolean bridge = checkedId == R.id.radioPrintBridge;
-            printManager.setMethod(bridge ? PrintManager.Method.PC_BRIDGE : PrintManager.Method.NATIVE_ANDROID);
-            editBridgeUrl.setEnabled(bridge);
-            btnTestPrinter.setEnabled(bridge);
-        });
-
-        btnTestPrinter.setOnClickListener(v -> {
-            String url = PrintManager.normalizeUrl(editBridgeUrl.getText().toString());
-            editBridgeUrl.setText(url);
-            printManager.setBridgeUrl(url);
-            txtPrintStatus.setText("Testing " + url + " ...");
-            printManager.testConnection(url, new PrintManager.Callback() {
-                @Override
-                public void onSuccess() {
-                    txtPrintStatus.setText("Bridge reachable");
-                }
-
-                @Override
-                public void onError(String message) {
-                    txtPrintStatus.setText(message);
-                }
-            });
-        });
-
-        switchOnlineAdmin.setVisibility(isFaceSwapMode ? View.VISIBLE : View.GONE);
-
-        //Spinner spinnerFilter = dialogView.findViewById(R.id.spinnerFilter);
-        Spinner spinnerOverlay = dialogView.findViewById(R.id.spinnerOverlay);
-
-        // Sync status from variable
-        switchFaceSwapMode.setChecked(isFaceSwapMode);
-        switchOnlineAdmin.setChecked(isOnlineMode);
-        switchCamera.setChecked(isFrontCamera);
-        switchColorFilter.setChecked(isConfigureColorFilter);
-        switchLayoutSelector.setChecked(isConfigureLayout);
-
-        switchFaceSwapMode.setOnCheckedChangeListener((buttonView, isChecked) -> {
-            isFaceSwapMode = isChecked;
-            isOnlineMode = isFaceSwapMode && isOnlineMode;
-
-            // Save status
-            adminSettings.setFaceSwapMode(isChecked);
-            adminSettings.setOnlineMode(isOnlineMode);
-
-            switchOnlineAdmin.setVisibility(isFaceSwapMode ? View.VISIBLE : View.GONE);
-
-            setFaceSwapMode();
-
-            Toast.makeText(this, "Face Swap is: " + (isChecked ? "ACTIVE" : "INACTIVE"), Toast.LENGTH_SHORT).show();
-        });
-
-        switchOnlineAdmin.setOnCheckedChangeListener((buttonView, isChecked) -> {
-            isOnlineMode = isChecked;
-
-            // Save status
-            adminSettings.setOnlineMode(isChecked);
-
-            Toast.makeText(this, "Swap Mode Changed to: " + (isChecked ? "ONLINE" : "OFFLINE"), Toast.LENGTH_SHORT).show();
-        });
-
-        switchCamera.setOnCheckedChangeListener((buttonView, isChecked) -> {
-            isFrontCamera = isChecked;
-            stopCamera();
-
-            // Save status
-            adminSettings.setFrontCamera(isChecked);
-
-            startCamera();
-
-            Toast.makeText(this, "Camera Changed to: " + (isChecked ? "FRONT" : "BACK"), Toast.LENGTH_SHORT).show();
-        });
-
-        switchColorFilter.setOnCheckedChangeListener((buttonView, isChecked) -> {
-            isConfigureColorFilter = isChecked;
-
-            colorFilterLayout.setVisibility(isConfigureColorFilter ? View.VISIBLE : View.GONE);
-
-            Toast.makeText(this, (isChecked ? "Color Filter settings displayed, don't forget to hide it" : "Color Filter settings hidden"), Toast.LENGTH_SHORT).show();
-        });
-
-        switchLayoutSelector.setOnCheckedChangeListener((buttonView, isChecked) -> {
-            isConfigureLayout = isChecked;
-
-            layoutSelectorLayout.setVisibility(isConfigureLayout ? View.VISIBLE : View.GONE);
-
-            Toast.makeText(this, (isChecked ? "Layout settings displayed, don't forget to hide it" : "Layout settings hidden"), Toast.LENGTH_SHORT).show();
-        });
-
-        String[] overlayNames = {"None", "Cyberpunk Frame", "Neon Border"};
-        int[] overlayResources = {0, R.drawable.armor_1, R.drawable.city_1};
-
-        ArrayAdapter<String> overlayAdapter = new ArrayAdapter<>(this, android.R.layout.simple_spinner_item, overlayNames);
-        overlayAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
-        spinnerOverlay.setAdapter(overlayAdapter);
-
-        int selectedOverlayIndex = 0;
-        for (int i = 0; i < overlayResources.length; i++) {
-            if (overlayResources[i] == currentFrameResource) {
-                selectedOverlayIndex = i;
-                break;
-            }
-        }
-        spinnerOverlay.setSelection(selectedOverlayIndex);
-
-        new AlertDialog.Builder(this)
-                .setView(dialogView)
-                .setPositiveButton("Done", (dialog, which) -> {
-                    // Save Selected Filter and Overlay
-                    //FilterType selectedFilter = FilterType.values()[spinnerFilter.getSelectedItemPosition()];
-                    int selectedOverlay = overlayResources[spinnerOverlay.getSelectedItemPosition()];
-
-                    //saveAdminSettings(selectedFilter, selectedOverlay);
-                    if (originResultBitmap != null){
-                        processCapturedPhoto();
-                    }
-
-                    dialog.dismiss();
-                })
-                .setOnDismissListener(d ->
-                        printManager.setBridgeUrl(editBridgeUrl.getText().toString()))
-                .show();
-    }
-
-    private void setFaceSwapMode(){
+    /** Clears the whole session; used when face swap is switched on/off (and once at startup). */
+    private void resetSessionForMode(){
         if (sourceBitmap != null) { sourceBitmap.recycle(); sourceBitmap = null; }
         if (targetBitmap != null) { targetBitmap.recycle(); targetBitmap = null; }
         if (resultBitmap != null) { resultBitmap.recycle(); resultBitmap = null; }
@@ -859,8 +706,6 @@ public class MainActivity extends AppCompatActivity implements SavedFacesAdapter
         currentFilter = adminSettings.getFilter();
         currentLayout = adminSettings.getLayout();
         maxPhotosRequired = currentLayout.getRequiredPhotos();
-
-        currentFrameResource = adminSettings.getOverlayResource();
     }
 
     private void filterTemplates(String category) {
@@ -1112,7 +957,10 @@ public class MainActivity extends AppCompatActivity implements SavedFacesAdapter
             templateCard.setVisibility(isFaceSwapMode ? View.VISIBLE : View.GONE);
 
             if (targetBitmap != null) {
-                targetBitmap.recycle();
+                // The same bitmap may still be the template of an already captured photo
+                if (!targetTemplatesList.contains(targetBitmap)) {
+                    targetBitmap.recycle();
+                }
                 targetBitmap = null;
             }
             targetImageView.setImageDrawable(null);
@@ -1161,6 +1009,8 @@ public class MainActivity extends AppCompatActivity implements SavedFacesAdapter
     }
 
     private void resetStandardSession() {
+        onlineSwapController.cancel();
+
         if (sourceBitmap != null) { sourceBitmap.recycle(); sourceBitmap = null; }
         if (targetBitmap != null) { targetBitmap.recycle(); targetBitmap = null; }
         if (resultBitmap != null) { resultBitmap.recycle(); resultBitmap = null; }
@@ -1747,10 +1597,11 @@ public class MainActivity extends AppCompatActivity implements SavedFacesAdapter
         btnProcess.setEnabled(false);
         resultCard.setVisibility(View.GONE);
 
+        final int[] failedPhotoIndex = {-1};
         executorService.execute(() -> {
             try {
                 runOnUiThread(() -> {
-                    updateOverlay("Proessing multi-fae swap...", -1);
+                    updateOverlay("Processing multi-face swap...", -1);
                     animVideoContainer.setVisibility(View.VISIBLE);
                     startAnimationVideo();
                 });
@@ -1758,6 +1609,7 @@ public class MainActivity extends AppCompatActivity implements SavedFacesAdapter
                 // Every guest in the photo is swapped into the template, matched left to right
                 StringBuilder faceCountNotice = new StringBuilder();
                 for (int i = 0; i < capturedPhotosList.size(); i++) {
+                    failedPhotoIndex[0] = i;
                     Bitmap currentSource = capturedPhotosList.get(i);
                     Bitmap currentTarget = targetTemplatesList.get(i);
 
@@ -1810,16 +1662,78 @@ public class MainActivity extends AppCompatActivity implements SavedFacesAdapter
                 });
             } catch (Exception e) {
                 e.printStackTrace();
-                runOnUiThread(() -> {
-                    hideOverlay();
-                    btnProcess.setEnabled(true);
-                    btnCapture.setEnabled(true);
-                    stopAnimationVideo();
-                    animVideoContainer.setVisibility(View.GONE);
-                    showError("Face fusion failed: " + e.getMessage());
-                });
+                final int failedIndex = failedPhotoIndex[0];
+                final String prefix = (maxPhotosRequired > 1 && failedIndex >= 0)
+                        ? "Photo " + (failedIndex + 1) + ": " : "";
+                runOnUiThread(() -> showSwapFailureDialog(failedIndex, prefix + e.getMessage()));
             }
         });
+    }
+
+    /**
+     * Face swap failed (no face found, server error, timeout...). The guest chooses what to do:
+     * retake the photo that failed, try the same photos again, or start over.
+     * Until they choose, the capture button stays locked, so nothing can fire a second swap.
+     */
+    private void showSwapFailureDialog(int failedIndex, String message) {
+        hideOverlay();
+        stopAnimationVideo();
+        animVideoContainer.setVisibility(View.GONE);
+        btnProcess.setEnabled(true);
+
+        final int count = capturedPhotosList.size();
+        final int retakeIndex = (failedIndex >= 0 && failedIndex < count) ? failedIndex : count - 1;
+
+        if (retakeIndex < 0) {
+            btnCapture.setEnabled(true);
+            showError(message);
+            return;
+        }
+
+        String retakeLabel = maxPhotosRequired > 1 ? "Retake photo " + (retakeIndex + 1) : "Retake photo";
+
+        new AlertDialog.Builder(this)
+                .setTitle("Face swap failed")
+                .setMessage(message)
+                .setCancelable(false)
+                .setPositiveButton(retakeLabel, (d, w) -> startRetake(retakeIndex))
+                //.setNegativeButton("Try again", (d, w) -> retrySwap())
+                //.setNeutralButton("Start over", (d, w) -> resetStandardSession())
+                .show();
+    }
+
+    /** Back to the camera, replacing one photo and keeping the template it was taken with. */
+    private void startRetake(int index) {
+        if (index < 0 || index >= capturedPhotosList.size() || index >= targetTemplatesList.size()) {
+            btnCapture.setEnabled(true);
+            return;
+        }
+
+        currentReplaceIndex = index;
+
+        Bitmap template = targetTemplatesList.get(index);
+        targetBitmap = template;
+        targetImageView.setImageBitmap(template);
+        templateSelectedImage.setImageBitmap(template);
+
+        setPreviewImage(capturedPhotosList.get(index));
+        updateThumbnailUI();
+
+        templateCard.setVisibility(View.GONE);
+        cameraCard.setVisibility(View.VISIBLE);
+        btnCapture.setEnabled(true);
+        btnCapture.setText("Capture");
+
+        startCamera();
+    }
+
+    private void retrySwap() {
+        btnCapture.setEnabled(false);
+        if (isOnlineMode) {
+            processOnlineFaceSwap();
+        } else {
+            processMultiFaceFusion();
+        }
     }
 
     private void processLibraryFaceFusion() {
@@ -1971,83 +1885,6 @@ public class MainActivity extends AppCompatActivity implements SavedFacesAdapter
 
             layoutSelectorChipGroup.addView(chip);
         }
-    }
-
-    private Bitmap applyColorFilter(Bitmap originalBitmap, FilterType type) {
-        if (type == FilterType.NORMAL)
-            return originalBitmap;
-
-        Bitmap result = Bitmap.createBitmap(originalBitmap.getWidth(), originalBitmap.getHeight(), Bitmap.Config.ARGB_8888);
-        Canvas canvas = new Canvas(result);
-        Paint paint = new Paint();
-        ColorMatrix colorMatrix = new ColorMatrix();
-
-        switch (type) {
-            case GRAYSCALE:
-                colorMatrix.setSaturation(0);
-                break;
-            case SEPIA:
-                colorMatrix.setSaturation(0);
-                ColorMatrix sepiaMatrix = new ColorMatrix();
-                sepiaMatrix.setScale(1.2f, 1.0f, 0.8f, 1.0f);
-                colorMatrix.postConcat(sepiaMatrix);
-                break;
-            case INVERT:
-                colorMatrix.set(new float[] {
-                        -1.0f, 0, 0, 0, 255, // Red
-                        0, -1.0f, 0, 0, 255, // Green
-                        0, 0, -1.0f, 0, 255, // Blue
-                        0, 0, 0, 1.0f, 0     // Alpha
-                });
-                break;
-            case WARM:
-                colorMatrix.setScale(1.2f, 1.1f, 0.9f, 1.0f);
-                break;
-            case BLACK_AND_WHITE:
-                colorMatrix.setSaturation(0);
-                float contrast = 1.5f;
-                float translate = (-.5f * contrast + .5f) * 255f;
-                ColorMatrix contrastMatrix = new ColorMatrix(new float[] {
-                        contrast, 0, 0, 0, translate,
-                        0, contrast, 0, 0, translate,
-                        0, 0, contrast, 0, translate,
-                        0, 0, 0, 1, 0
-                });
-                colorMatrix.postConcat(contrastMatrix);
-                break;
-            case VINTAGE:
-                colorMatrix.setScale(0.9f, 0.8f, 0.6f, 1.0f);
-                break;
-            case COOL:
-                colorMatrix.setScale(0.8f, 0.9f, 1.2f, 1.0f);
-                break;
-            case VIVID:
-                colorMatrix.setSaturation(1.5f);
-                break;
-        }
-
-        paint.setColorFilter(new ColorMatrixColorFilter(colorMatrix));
-        canvas.drawBitmap(originalBitmap, 0, 0, paint);
-
-        return result;
-    }
-
-    private Bitmap applyOverlay(Bitmap background, int frameResourceDrawable) {
-        if (frameResourceDrawable == 0)
-            return background;
-
-        Bitmap finalResult = Bitmap.createBitmap(background.getWidth(), background.getHeight(), Bitmap.Config.ARGB_8888);
-        Canvas canvas = new Canvas(finalResult);
-
-        canvas.drawBitmap(background, 0f, 0f, null);
-
-        Bitmap overlayAsset = BitmapFactory.decodeResource(getResources(), frameResourceDrawable);
-
-        Bitmap scaledOverlay = Bitmap.createScaledBitmap(overlayAsset, background.getWidth(), background.getHeight(), true);
-
-        canvas.drawBitmap(scaledOverlay, 0f,0f,null);
-
-        return finalResult;
     }
 
     private Bitmap applyLayout(Bitmap originalBitmap, LayoutType type){
@@ -2203,11 +2040,21 @@ public class MainActivity extends AppCompatActivity implements SavedFacesAdapter
         List<Bitmap> filteredPhotos = new ArrayList<>();
         for (Bitmap photo : sourcePhotos) {
             if (photo != null) {
-                filteredPhotos.add(applyColorFilter(photo, currentFilter));
+                filteredPhotos.add(PhotoFilters.apply(photo, currentFilter));
             }
         }
 
         Bitmap layoutBitmap = generateFinalLayoutBitmap(filteredPhotos, currentLayout);
+
+        // PhotoFilters returns the same instance for NORMAL: only recycle the copies we created
+        for (int i = 0, j = 0; i < sourcePhotos.size() && j < filteredPhotos.size(); i++) {
+            if (sourcePhotos.get(i) == null) continue;
+            Bitmap filtered = filteredPhotos.get(j++);
+            if (filtered != sourcePhotos.get(i) && !filtered.isRecycled()) {
+                filtered.recycle();
+            }
+        }
+
         if (layoutBitmap == null) return;
 
         // Show to the result image
@@ -2215,8 +2062,6 @@ public class MainActivity extends AppCompatActivity implements SavedFacesAdapter
 
         resultBitmap = layoutBitmap;
         resultImageView.setImageBitmap(resultBitmap);
-
-        // Save the photo to Gallery
     }
 
     private void generateBoomerang(List<Bitmap> sourcePhotos) {
@@ -2434,14 +2279,33 @@ public class MainActivity extends AppCompatActivity implements SavedFacesAdapter
     }
 
     private void takePhoto() {
-        if (imageCapture == null) return;
+        if (imageCapture == null) {
+            // Camera not ready: do not leave the countdown on screen and the button locked
+            tvCountdown.setVisibility(View.GONE);
+            btnCapture.setEnabled(true);
+            Toast.makeText(this, "Camera is not ready, please try again", Toast.LENGTH_LONG).show();
+            return;
+        }
 
         imageCapture.takePicture(ContextCompat.getMainExecutor(this), new ImageCapture.OnImageCapturedCallback() {
             @Override
             public void onCaptureSuccess(@NonNull ImageProxy image) {
                 // Convert ImageProxy to Bitmap
-                Bitmap bitmap = imageProxyToBitmap(image);
-                image.close();
+                Bitmap bitmap = null;
+                try {
+                    bitmap = imageProxyToBitmap(image);
+                } catch (Exception | OutOfMemoryError e) {
+                    Log.e(TAG, "Failed to decode captured photo", e);
+                } finally {
+                    image.close();
+                }
+
+                if (bitmap == null) {
+                    tvCountdown.setVisibility(View.GONE);
+                    btnCapture.setEnabled(true);
+                    Toast.makeText(MainActivity.this, "Failed take the photo", Toast.LENGTH_SHORT).show();
+                    return;
+                }
 
                 // Bring back UI to original state
                 tvCountdown.setVisibility(View.GONE);
@@ -2538,6 +2402,7 @@ public class MainActivity extends AppCompatActivity implements SavedFacesAdapter
             @Override
             public void onError(@NonNull ImageCaptureException exception) {
                 exception.printStackTrace();
+                tvCountdown.setVisibility(View.GONE);
                 btnCapture.setEnabled(true);
                 Toast.makeText(MainActivity.this, "Failed take the photo", Toast.LENGTH_SHORT).show();
             }
