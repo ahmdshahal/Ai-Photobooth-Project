@@ -8,11 +8,7 @@ import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
-import android.graphics.Canvas;
 import android.graphics.Color;
-import android.graphics.Paint;
-import android.graphics.PorterDuff;
-import android.graphics.PorterDuffXfermode;
 import android.graphics.RectF;
 import android.net.Uri;
 import android.os.Build;
@@ -24,7 +20,6 @@ import android.os.Looper;
 import android.provider.MediaStore;
 import android.text.InputType;
 import android.util.Log;
-import android.view.LayoutInflater;
 import android.view.MotionEvent;
 import android.view.View;
 import android.widget.Button;
@@ -220,35 +215,6 @@ public class MainActivity extends AppCompatActivity implements SavedFacesAdapter
 
     // Layout
     private boolean isConfigureLayout;
-    public enum LayoutType {
-        NONE (1),
-        NEWSPAPER (1),
-        MAGAZINE (1),
-        LAYOUT_A (3),
-        LAYOUT_B (3),
-        LAYOUT_C (3),
-        LAYOUT_D (4),
-        LAYOUT_E (4),
-        LAYOUT_F (2),
-        LAYOUT_G (2);/*,
-        LAYOUT_H (2),
-        LAYOUT_I (1),
-        LAYOUT_J (4),
-        LAYOUT_K (3),
-        LAYOUT_L (3),
-        LAYOUT_M (2),
-        LAYOUT_N (4),
-        LAYOUT_O (2);*/
-        private final int requiredPhotos;
-
-        LayoutType(int requiredPhotos) {
-            this.requiredPhotos = requiredPhotos;
-        }
-
-        public int getRequiredPhotos() {
-            return requiredPhotos;
-        }
-    }
     private LayoutType currentLayout = LayoutType.NONE;
     private LinearLayout layoutSelectorLayout;
     private ChipGroup layoutSelectorChipGroup;
@@ -1632,7 +1598,7 @@ public class MainActivity extends AppCompatActivity implements SavedFacesAdapter
                 }
 
                 // Render final layout
-                Bitmap finalLayout = generateFinalLayoutBitmap(swappedPhotosList, currentLayout);
+                Bitmap finalLayout = LayoutRenderer.render(MainActivity.this, swappedPhotosList, currentLayout);
                 resultBitmap = finalLayout;
                 originResultBitmap = finalLayout;
 
@@ -1887,152 +1853,6 @@ public class MainActivity extends AppCompatActivity implements SavedFacesAdapter
         }
     }
 
-    private Bitmap applyLayout(Bitmap originalBitmap, LayoutType type){
-        if (type == LayoutType.NONE || originalBitmap == null)
-            return originalBitmap;
-
-        View layoutView = null;
-        switch (type) {
-            case NEWSPAPER:
-                layoutView = getLayoutInflater().inflate(R.layout.layout_template_newspaper, null);
-                break;
-            case MAGAZINE:
-                layoutView = getLayoutInflater().inflate(R.layout.layout_template_magazine, null);
-                break;
-        }
-
-        if (layoutView == null) {
-            return originalBitmap;
-        }
-
-        ImageView templateImageView = layoutView.findViewById(R.id.resultImageView);
-        if (templateImageView != null) {
-            templateImageView.setImageBitmap(originalBitmap);
-
-            // Blend Multiply
-            Paint blendPaint = new Paint();
-            blendPaint.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.MULTIPLY));
-
-            templateImageView.setLayerType(View.LAYER_TYPE_SOFTWARE, blendPaint);
-        }
-
-        layoutView.measure(
-                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
-                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
-        );
-
-        int width = layoutView.getMeasuredWidth();
-        int height = layoutView.getMeasuredHeight();
-
-        if (width <= 0 || height <= 0) {
-            width = originalBitmap.getWidth();
-            height = originalBitmap.getHeight();
-            layoutView.measure(
-                    View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
-                    View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY)
-            );
-        }
-
-        layoutView.layout(0, 0, width, height);
-
-        Bitmap result = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
-        Canvas canvas = new Canvas(result);
-
-        layoutView.draw(canvas);
-
-        return result;
-    }
-
-    private Bitmap generateFinalLayoutBitmap (List<Bitmap> photos, LayoutType type) {
-        if (photos == null || photos.isEmpty())
-            return null;
-
-        LayoutSpec spec = getLayoutSpec(type);
-        if (spec == null) {
-            return photos.get(0);
-        }
-
-        View layoutView = LayoutInflater.from(this).inflate(spec.layoutResId, null);
-
-        for (int i = 0; i < photos.size(); i++) {
-            int slotNumber = i + 1;
-            int slotId = getResources().getIdentifier("photo_slot_" + slotNumber, "id", getPackageName());
-            ImageView slotView = layoutView.findViewById(slotId);
-
-            if (slotView != null) {
-                slotView.setImageBitmap(photos.get(i));
-
-                // Blend Multiply for Magazine and NewsPaper
-                if (type == LayoutType.NEWSPAPER || type == LayoutType.MAGAZINE) {
-                    Paint blendPaint = new Paint();
-                    blendPaint.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.MULTIPLY));
-
-                    slotView.setLayerType(View.LAYER_TYPE_SOFTWARE, blendPaint);
-                }
-            }
-        }
-
-        int width = spec.widthPx;
-        int height = spec.heightPx;
-
-        layoutView.measure(
-                View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
-                View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY)
-        );
-
-        layoutView.layout(0, 0, width, height);
-        Bitmap finalBitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
-
-        Canvas canvas = new Canvas(finalBitmap);
-        canvas.drawColor(android.graphics.Color.WHITE);
-        layoutView.draw(canvas);
-
-        return finalBitmap;
-    }
-
-    private LayoutSpec getLayoutSpec (LayoutType type) {
-        switch (type) {
-            case NONE:
-                return null;
-            case NEWSPAPER:
-                return new LayoutSpec(R.layout.layout_template_newspaper, 1200, 1800);
-            case MAGAZINE:
-                return new LayoutSpec(R.layout.layout_template_magazine, 1200, 1800);
-            case LAYOUT_A:
-                return new LayoutSpec(R.layout.layout_template_a, 600, 1800);
-            case LAYOUT_B:
-                return new LayoutSpec(R.layout.layout_template_b, 600, 1800);
-            case LAYOUT_C:
-                return new LayoutSpec(R.layout.layout_template_c, 600, 1800);
-            case LAYOUT_D:
-                return new LayoutSpec(R.layout.layout_template_d, 600, 1800);
-            case LAYOUT_E:
-                return new LayoutSpec(R.layout.layout_template_e, 600, 1800);
-            case LAYOUT_F:
-                return new LayoutSpec(R.layout.layout_template_f, 600, 1800);
-            case LAYOUT_G:
-                return new LayoutSpec(R.layout.layout_template_g, 600, 1800);
-            /*case LAYOUT_H:
-                return new LayoutSpec(R.layout.layout_template_h, 1800, 600);
-            case LAYOUT_I:
-                return new LayoutSpec(R.layout.layout_template_i, 1800, 1200);
-            case LAYOUT_J:
-                //return new LayoutSpec(R.layout.layout_template_j, 1800, 1200);
-            case LAYOUT_K:
-                //return new LayoutSpec(R.layout.layout_template_k, 1800, 1200);
-            case LAYOUT_L:
-                //return new LayoutSpec(R.layout.layout_template_l, 1800, 1200);
-            case LAYOUT_M:
-                //return new LayoutSpec(R.layout.layout_template_m, 1800, 1200);
-            case LAYOUT_N:
-                //return new LayoutSpec(R.layout.layout_template_n, 1800, 1200);
-            case LAYOUT_O:
-                //return new LayoutSpec(R.layout.layout_template_o, 1200, 1800);*/
-            default:
-                return null;
-        }
-    }
-
     private void processCapturedPhoto() {
         List<Bitmap> sourcePhotos = isFaceSwapMode ? swappedPhotosList : capturedPhotosList;
         if (sourcePhotos.isEmpty()) return;
@@ -2044,13 +1864,14 @@ public class MainActivity extends AppCompatActivity implements SavedFacesAdapter
             }
         }
 
-        Bitmap layoutBitmap = generateFinalLayoutBitmap(filteredPhotos, currentLayout);
+        Bitmap layoutBitmap = LayoutRenderer.render(MainActivity.this, filteredPhotos, currentLayout);
 
-        // PhotoFilters returns the same instance for NORMAL: only recycle the copies we created
+        // PhotoFilters returns the same instance for NORMAL: only recycle the copies we created.
+        // LayoutRenderer never returns an input photo, the "!= layoutBitmap" check is a second safety net.
         for (int i = 0, j = 0; i < sourcePhotos.size() && j < filteredPhotos.size(); i++) {
             if (sourcePhotos.get(i) == null) continue;
             Bitmap filtered = filteredPhotos.get(j++);
-            if (filtered != sourcePhotos.get(i) && !filtered.isRecycled()) {
+            if (filtered != sourcePhotos.get(i) && filtered != layoutBitmap && !filtered.isRecycled()) {
                 filtered.recycle();
             }
         }
@@ -2351,7 +2172,7 @@ public class MainActivity extends AppCompatActivity implements SavedFacesAdapter
                         /*originResultBitmap = sourceBitmap;
                         resultBitmap = sourceBitmap;*/
 
-                        Bitmap finalLayout = generateFinalLayoutBitmap(capturedPhotosList, currentLayout);
+                        Bitmap finalLayout = LayoutRenderer.render(MainActivity.this, capturedPhotosList, currentLayout);
 
                         originResultBitmap = finalLayout;
                         resultBitmap = finalLayout;

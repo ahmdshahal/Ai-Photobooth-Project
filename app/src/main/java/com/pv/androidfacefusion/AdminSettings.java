@@ -60,16 +60,16 @@ public class AdminSettings {
         prefs.edit().putString(KEY_FILTER, filter.name()).apply();
     }
 
-    public MainActivity.LayoutType getLayout() {
+    public LayoutType getLayout() {
         try {
-            return MainActivity.LayoutType.valueOf(
-                    prefs.getString(KEY_LAYOUT, MainActivity.LayoutType.NONE.name()));
+            return LayoutType.valueOf(
+                    prefs.getString(KEY_LAYOUT, LayoutType.NONE.name()));
         } catch (IllegalArgumentException e) {
-            return MainActivity.LayoutType.NONE;
+            return LayoutType.NONE;
         }
     }
 
-    public void setLayout(MainActivity.LayoutType layout) {
+    public void setLayout(LayoutType layout) {
         prefs.edit().putString(KEY_LAYOUT, layout.name()).apply();
     }
 }
