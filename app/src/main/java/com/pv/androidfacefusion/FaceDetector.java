@@ -21,7 +21,7 @@ import ai.onnxruntime.OrtSession;
 public class FaceDetector {
     private static final String TAG = "FaceDetector";
     private static final int INPUT_SIZE = 640;
-    
+
     private OrtEnvironment env;
     private OrtSession session;
     private Context context;
@@ -49,9 +49,9 @@ public class FaceDetector {
             Log.d(TAG, "Loading face detection model...");
             ModelDownloader downloader = new ModelDownloader(context);
             File modelFile = downloader.getModelFile("det_10g.onnx");
-            
+
             Log.d(TAG, "Model file ready, size: " + modelFile.length() + " bytes");
-            
+
             // Load with optimized multi-threaded CPU configuration
             session = OrtSessionHelper.createSession(env, modelFile.getAbsolutePath(), TAG);
             Log.d(TAG, "Face detection model initialized successfully");
@@ -63,7 +63,7 @@ public class FaceDetector {
 
     private float[] imageScale = new float[2];  // Store scale factors for coordinate mapping
     private float[] imagePadding = new float[2]; // Store padding offsets
-    
+
     public List<Face> detectFaces(Bitmap bitmap) throws OrtException {
         if (session == null) {
             throw new IllegalStateException("Model not initialized");
@@ -82,28 +82,28 @@ public class FaceDetector {
 
         // Get the actual input name from the model
         String inputName = session.getInputNames().iterator().next();
-        
+
         // Run inference
         OrtSession.Result results = session.run(
-            java.util.Collections.singletonMap(inputName, inputTensor)
+                java.util.Collections.singletonMap(inputName, inputTensor)
         );
 
         // Parse results with default threshold (0.5)
         List<Face> faces = parseDetections(results, bitmap.getWidth(), bitmap.getHeight());
-        
+
         // If no faces found, try again with lower threshold
         if (faces.isEmpty()) {
             Log.w(TAG, "No faces found with threshold 0.5, trying with lower threshold 0.3");
             faces = parseDetectionsWithThreshold(results, bitmap.getWidth(), bitmap.getHeight(), 0.3f);
         }
-        
+
         inputTensor.close();
         results.close();
 
         Log.d(TAG, "Final detection result: " + faces.size() + " face(s) found");
         return faces;
     }
-    
+
     private Bitmap resizeWithPadding(Bitmap source) {
         int sourceWidth = source.getWidth();
         int sourceHeight = source.getHeight();
@@ -123,7 +123,7 @@ public class FaceDetector {
         imagePadding[1] = 0;
 
         Log.d(TAG, "Resize: source=" + sourceWidth + "x" + sourceHeight +
-            ", scale=" + scale + ", newSize=" + newWidth + "x" + newHeight);
+                ", scale=" + scale + ", newSize=" + newWidth + "x" + newHeight);
 
         // Create padded image with black background (matching Python: np.zeros)
         Bitmap padded = Bitmap.createBitmap(INPUT_SIZE, INPUT_SIZE, Bitmap.Config.ARGB_8888);
@@ -132,7 +132,8 @@ public class FaceDetector {
 
         // Place image at top-left (matching Python: det_img[:new_height, :new_width, :] = resized_img)
         Bitmap resized = Bitmap.createScaledBitmap(source, newWidth, newHeight, true);
-        canvas.drawBitmap(resized, 0, 0, null);
+        // Rect-to-rect draw: unlike drawBitmap(bitmap, x, y, paint) it never rescales by bitmap density
+        canvas.drawBitmap(resized, null, new android.graphics.Rect(0, 0, newWidth, newHeight), null);
 
         resized.recycle();
 
@@ -146,7 +147,7 @@ public class FaceDetector {
         bitmap.getPixels(pixels, 0, width, 0, 0, width, height);
 
         float[] output = new float[3 * width * height];
-        
+
         // Convert to CHW format with normalization matching Python RetinaFace
         // Python uses: blob = cv2.dnn.blobFromImage(img, 1.0/128.0, input_size, (127.5, 127.5, 127.5), swapRB=True)
         // This means: (pixel - 127.5) / 128.0
@@ -171,12 +172,12 @@ public class FaceDetector {
             min = Math.min(min, val);
             max = Math.max(max, val);
         }
-        
+
         int firstPixel = pixels[0];
         int firstR = (firstPixel >> 16) & 0xFF;
         int firstG = (firstPixel >> 8) & 0xFF;
         int firstB = firstPixel & 0xFF;
-        
+
         Log.d(TAG, "Preprocessing debug:");
         Log.d(TAG, "  First pixel RGB: R=" + firstR + ", G=" + firstG + ", B=" + firstB);
         Log.d(TAG, "  First normalized: R=" + output[0] + ", G=" + output[pixels.length] + ", B=" + output[2*pixels.length]);
@@ -188,36 +189,36 @@ public class FaceDetector {
     private List<Face> parseDetections(OrtSession.Result results, int originalWidth, int originalHeight) {
         return parseDetectionsWithThreshold(results, originalWidth, originalHeight, 0.5f);
     }
-    
+
     private List<Face> parseDetectionsWithThreshold(OrtSession.Result results, int originalWidth, int originalHeight, float threshold) {
         List<Face> faces = new ArrayList<>();
-        
+
         try {
             // Log output information for debugging (only first time)
             if (threshold >= 0.5f) {
                 Log.d(TAG, "Number of outputs: " + results.size());
-                
+
                 for (int i = 0; i < results.size(); i++) {
                     try {
                         Object value = results.get(i).getValue();
                         Log.d(TAG, "Output " + i + " type: " + value.getClass().getName());
-                        
+
                         if (value instanceof float[][]) {
                             float[][] data = (float[][]) value;
-                            Log.d(TAG, "Output " + i + " shape: [" + data.length + "][" + 
-                                (data.length > 0 ? data[0].length : 0) + "]");
+                            Log.d(TAG, "Output " + i + " shape: [" + data.length + "][" +
+                                    (data.length > 0 ? data[0].length : 0) + "]");
                         } else if (value instanceof float[][][]) {
                             float[][][] data = (float[][][]) value;
-                            Log.d(TAG, "Output " + i + " shape: [" + data.length + "][" + 
-                                (data.length > 0 ? data[0].length : 0) + "][" +
-                                (data.length > 0 && data[0].length > 0 ? data[0][0].length : 0) + "]");
+                            Log.d(TAG, "Output " + i + " shape: [" + data.length + "][" +
+                                    (data.length > 0 ? data[0].length : 0) + "][" +
+                                    (data.length > 0 && data[0].length > 0 ? data[0][0].length : 0) + "]");
                         }
                     } catch (Exception e) {
                         Log.e(TAG, "Error inspecting output " + i, e);
                     }
                 }
             }
-            
+
             // SCRFD model output formats:
             // 9 outputs: 3 FPN levels (stride 8,16,32), 2 anchors/pos, WITH keypoints
             //   0-2: Scores [N][1], 3-5: Boxes [N][4], 6-8: Landmarks [N][10]
@@ -238,9 +239,9 @@ public class FaceDetector {
             } else {
                 Log.w(TAG, "Unexpected number of outputs: " + results.size());
             }
-            
+
             Log.d(TAG, "Total faces detected: " + faces.size());
-            
+
         } catch (Exception e) {
             Log.e(TAG, "Error parsing detections", e);
             e.printStackTrace();
@@ -248,7 +249,7 @@ public class FaceDetector {
 
         return faces;
     }
-    
+
     private List<Face> parseSCRFDOutputsWithThreshold(OrtSession.Result results, int originalWidth, int originalHeight, float threshold) {
         List<Face> allFaces = new ArrayList<>();
 
@@ -278,8 +279,8 @@ public class FaceDetector {
                 if (numAnchorsPerPos < 1) numAnchorsPerPos = 1;
 
                 Log.d(TAG, "Processing scale " + scaleIdx + ", stride=" + stride +
-                    ", totalAnchors=" + totalAnchors + ", grid=" + featW + "x" + featH +
-                    ", anchorsPerPos=" + numAnchorsPerPos);
+                        ", totalAnchors=" + totalAnchors + ", grid=" + featW + "x" + featH +
+                        ", anchorsPerPos=" + numAnchorsPerPos);
 
                 // Find max score at this scale for debugging
                 for (int i = 0; i < totalAnchors; i++) {
@@ -304,121 +305,121 @@ public class FaceDetector {
                         // Python: anchor_centers = (anchor_centers * stride) — NO +0.5 offset
                         float anchorCenterX = anchorX * stride;
                         float anchorCenterY = anchorY * stride;
-                        
+
                         // SCRFD uses distance format: [left, top, right, bottom] distances from anchor
                         float leftDist = boxes[i][0] * stride;
                         float topDist = boxes[i][1] * stride;
                         float rightDist = boxes[i][2] * stride;
                         float bottomDist = boxes[i][3] * stride;
-                        
+
                         // Calculate bounding box in INPUT_SIZE (640x640) coordinates first
                         float x1_model = anchorCenterX - leftDist;
                         float y1_model = anchorCenterY - topDist;
                         float x2_model = anchorCenterX + rightDist;
                         float y2_model = anchorCenterY + bottomDist;
-                        
+
                         // Log before scaling for debugging
                         if (faceCount < 3) {  // Log first few detections only
-                            Log.d(TAG, "Before scaling - anchor: (" + anchorCenterX + "," + anchorCenterY + 
-                                "), box in 640x640: [" + x1_model + "," + y1_model + "," + x2_model + "," + y2_model + "]" +
-                                ", distances: [" + leftDist + "," + topDist + "," + rightDist + "," + bottomDist + "]" +
-                                ", raw box values: [" + boxes[i][0] + "," + boxes[i][1] + "," + boxes[i][2] + "," + boxes[i][3] + "]");
+                            Log.d(TAG, "Before scaling - anchor: (" + anchorCenterX + "," + anchorCenterY +
+                                    "), box in 640x640: [" + x1_model + "," + y1_model + "," + x2_model + "," + y2_model + "]" +
+                                    ", distances: [" + leftDist + "," + topDist + "," + rightDist + "," + bottomDist + "]" +
+                                    ", raw box values: [" + boxes[i][0] + "," + boxes[i][1] + "," + boxes[i][2] + "," + boxes[i][3] + "]");
                         }
-                        
+
                         // Remove padding first
                         x1_model = x1_model - imagePadding[0];
                         y1_model = y1_model - imagePadding[1];
                         x2_model = x2_model - imagePadding[0];
                         y2_model = y2_model - imagePadding[1];
-                        
+
                         // Scale back to original image coordinates
                         float x1 = x1_model / imageScale[0];
                         float y1 = y1_model / imageScale[1];
                         float x2 = x2_model / imageScale[0];
                         float y2 = y2_model / imageScale[1];
-                        
+
                         // Log before clamping
                         if (faceCount < 3) {
                             Log.d(TAG, "After removing padding and scaling - box in original: [" + x1 + "," + y1 + "," + x2 + "," + y2 + "]" +
-                                ", scale=" + imageScale[0] + ", padding=" + imagePadding[0] + "," + imagePadding[1] + 
-                                ", originalSize=" + originalWidth + "x" + originalHeight);
+                                    ", scale=" + imageScale[0] + ", padding=" + imagePadding[0] + "," + imagePadding[1] +
+                                    ", originalSize=" + originalWidth + "x" + originalHeight);
                         }
-                        
+
                         // Clamp to image bounds
                         x1 = Math.max(0, Math.min(x1, originalWidth));
                         y1 = Math.max(0, Math.min(y1, originalHeight));
                         x2 = Math.max(0, Math.min(x2, originalWidth));
                         y2 = Math.max(0, Math.min(y2, originalHeight));
-                        
+
                         // Validate bounding box
                         float boxWidth = x2 - x1;
                         float boxHeight = y2 - y1;
-                        
+
                         // Filter out invalid or too small boxes
                         if (boxWidth < 20 || boxHeight < 20) {
                             continue; // Box too small
                         }
-                        
+
                         // Check aspect ratio (faces should be roughly square-ish, 0.5 to 2.0 ratio)
                         float aspectRatio = boxWidth / boxHeight;
                         if (aspectRatio < 0.3f || aspectRatio > 3.0f) {
-                            Log.d(TAG, "Rejecting invalid aspect ratio: bbox=" + new RectF(x1, y1, x2, y2) + 
-                                ", score=" + score + ", aspectRatio=" + aspectRatio);
+                            Log.d(TAG, "Rejecting invalid aspect ratio: bbox=" + new RectF(x1, y1, x2, y2) +
+                                    ", score=" + score + ", aspectRatio=" + aspectRatio);
                             continue;
                         }
-                        
+
                         // Filter out boxes that touch multiple edges (corner detections)
                         boolean leftEdge = (x1 == 0);
                         boolean rightEdge = (x2 == originalWidth);
                         boolean topEdge = (y1 == 0);
                         boolean bottomEdge = (y2 == originalHeight);
-                        
-                        int touchedEdges = (leftEdge ? 1 : 0) + (rightEdge ? 1 : 0) + 
-                                          (topEdge ? 1 : 0) + (bottomEdge ? 1 : 0);
-                        
+
+                        int touchedEdges = (leftEdge ? 1 : 0) + (rightEdge ? 1 : 0) +
+                                (topEdge ? 1 : 0) + (bottomEdge ? 1 : 0);
+
                         // Reject corner detections (touching 2+ edges) unless box is reasonably sized
                         if (touchedEdges >= 2) {
                             // Allow if the box takes up a substantial part of the image (>10% area)
                             float boxArea = boxWidth * boxHeight;
                             float imageArea = originalWidth * originalHeight;
                             float areaRatio = boxArea / imageArea;
-                            
+
                             if (areaRatio < 0.1f) {
-                                Log.d(TAG, "Rejecting edge detection: bbox=" + new RectF(x1, y1, x2, y2) + 
-                                    ", score=" + score + ", touchedEdges=" + touchedEdges + ", areaRatio=" + areaRatio);
+                                Log.d(TAG, "Rejecting edge detection: bbox=" + new RectF(x1, y1, x2, y2) +
+                                        ", score=" + score + ", touchedEdges=" + touchedEdges + ", areaRatio=" + areaRatio);
                                 continue;
                             }
                         }
-                        
+
                         RectF bbox = new RectF(x1, y1, x2, y2);
-                        
+
                         // Process landmarks (also distance format from anchor)
                         float[] facelandmarks = new float[10];
                         for (int j = 0; j < 5; j++) {
                             float lmX_model = (anchorCenterX + landmarks[i][j * 2] * stride) - imagePadding[0];
                             float lmY_model = (anchorCenterY + landmarks[i][j * 2 + 1] * stride) - imagePadding[1];
-                            
+
                             float lmX = lmX_model / imageScale[0];
                             float lmY = lmY_model / imageScale[1];
-                            
+
                             facelandmarks[j * 2] = Math.max(0, Math.min(lmX, originalWidth));
                             facelandmarks[j * 2 + 1] = Math.max(0, Math.min(lmY, originalHeight));
                         }
-                        
+
                         Log.d(TAG, "Detected face at scale " + scaleIdx + ": bbox=" + bbox + ", score=" + score);
-                        
+
                         allFaces.add(new Face(bbox, facelandmarks, score));
                         faceCount++;
                     }
                 }
-                
+
                 Log.d(TAG, "Scale " + scaleIdx + " found " + faceCount + " faces");
             }
-            
+
             // Log detection statistics
-            Log.d(TAG, "Detection stats: max_score=" + maxScore + ", candidates_above_0.1=" + totalCandidates + 
-                      ", threshold=" + threshold + ", total_detections=" + allFaces.size());
-            
+            Log.d(TAG, "Detection stats: max_score=" + maxScore + ", candidates_above_0.1=" + totalCandidates +
+                    ", threshold=" + threshold + ", total_detections=" + allFaces.size());
+
             // If no faces found, log helpful debug info
             if (allFaces.isEmpty()) {
                 Log.w(TAG, "NO FACES DETECTED! Check:");
@@ -428,21 +429,21 @@ public class FaceDetector {
                 Log.w(TAG, "  4. Face size: Is face large enough in image?");
                 Log.w(TAG, "  5. Image orientation: Is image rotated?");
             }
-            
+
             // Apply NMS to remove duplicate detections
             if (!allFaces.isEmpty()) {
                 allFaces = applyNMS(allFaces, 0.4f);
                 Log.d(TAG, "After NMS: " + allFaces.size() + " faces");
             }
-            
+
         } catch (Exception e) {
             Log.e(TAG, "Error parsing SCRFD outputs", e);
             e.printStackTrace();
         }
-        
+
         return allFaces;
     }
-    
+
     /**
      * Parse 10-output SCRFD model (5 FPN levels, 1 anchor/pos, NO keypoints).
      * Strides: [8, 16, 32, 64, 128], fmc=5, num_anchors=1
@@ -469,7 +470,7 @@ public class FaceDetector {
      * Derives approximate 5-point landmarks from bounding box.
      */
     private List<Face> parseSCRFDNoKps(OrtSession.Result results, int originalWidth, int originalHeight,
-                                        float threshold, int[] strides, int fmc) {
+                                       float threshold, int[] strides, int fmc) {
         List<Face> allFaces = new ArrayList<>();
         try {
             for (int scaleIdx = 0; scaleIdx < strides.length; scaleIdx++) {
@@ -537,56 +538,56 @@ public class FaceDetector {
         float w = x2 - x1;
         float h = y2 - y1;
         return new float[]{
-            x1 + 0.30f * w, y1 + 0.33f * h,  // left eye
-            x1 + 0.70f * w, y1 + 0.33f * h,  // right eye
-            x1 + 0.50f * w, y1 + 0.55f * h,  // nose
-            x1 + 0.35f * w, y1 + 0.72f * h,  // left mouth corner
-            x1 + 0.65f * w, y1 + 0.72f * h   // right mouth corner
+                x1 + 0.30f * w, y1 + 0.33f * h,  // left eye
+                x1 + 0.70f * w, y1 + 0.33f * h,  // right eye
+                x1 + 0.50f * w, y1 + 0.55f * h,  // nose
+                x1 + 0.35f * w, y1 + 0.72f * h,  // left mouth corner
+                x1 + 0.65f * w, y1 + 0.72f * h   // right mouth corner
         };
     }
 
     private List<Face> applyNMS(List<Face> faces, float iouThreshold) {
         // Sort by score descending
         faces.sort((a, b) -> Float.compare(b.score, a.score));
-        
+
         List<Face> result = new ArrayList<>();
         boolean[] suppressed = new boolean[faces.size()];
-        
+
         for (int i = 0; i < faces.size(); i++) {
             if (suppressed[i]) continue;
-            
+
             result.add(faces.get(i));
             RectF boxA = faces.get(i).bbox;
-            
+
             for (int j = i + 1; j < faces.size(); j++) {
                 if (suppressed[j]) continue;
-                
+
                 RectF boxB = faces.get(j).bbox;
                 float iou = calculateIoU(boxA, boxB);
-                
+
                 if (iou > iouThreshold) {
                     suppressed[j] = true;
                 }
             }
         }
-        
+
         return result;
     }
-    
+
     private float calculateIoU(RectF boxA, RectF boxB) {
         float intersectLeft = Math.max(boxA.left, boxB.left);
         float intersectTop = Math.max(boxA.top, boxB.top);
         float intersectRight = Math.min(boxA.right, boxB.right);
         float intersectBottom = Math.min(boxA.bottom, boxB.bottom);
-        
+
         float intersectWidth = Math.max(0, intersectRight - intersectLeft);
         float intersectHeight = Math.max(0, intersectBottom - intersectTop);
         float intersectArea = intersectWidth * intersectHeight;
-        
+
         float boxAArea = (boxA.right - boxA.left) * (boxA.bottom - boxA.top);
         float boxBArea = (boxB.right - boxB.left) * (boxB.bottom - boxB.top);
         float unionArea = boxAArea + boxBArea - intersectArea;
-        
+
         return intersectArea / unionArea;
     }
 

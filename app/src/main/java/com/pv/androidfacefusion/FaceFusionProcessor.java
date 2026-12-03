@@ -6,6 +6,7 @@ import android.util.Log;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
@@ -272,10 +273,18 @@ public class FaceFusionProcessor {
     // ---------------------------------------------------------------------------------------
 
     /**
-     * Faces in the guest photo smaller than this percentage of the photo's shorter side are ignored
-     * (people in the background). Keep in sync with the online worker's "min_face_size".
+     * Online worker only ("min_face_size" in RunPodModels): faces smaller than this percentage of the
+     * photo's shorter side are ignored by the server.
+     * Careful: a face is only ~7-10% of the photo's width when 2-3 people stand shoulder to shoulder
+     * about 1.3-2 m from the tablet, so a high value silently drops real guests.
      */
     public static final float MIN_SOURCE_FACE_PERCENT = 10f;
+
+    // Offline guest selection (see selectGuestFaces)
+    /** Faces smaller than this share of the photo's shorter side are never used. */
+    private static final float GUEST_MIN_ABS_PERCENT = 4f;
+    /** A face must be at least this fraction of the biggest face in the photo (drops people far behind). */
+    private static final float GUEST_MIN_RELATIVE = 0.45f;
 
     public static class GroupResult {
         /** Swapped template, or null when the template has no detectable face. */
@@ -304,13 +313,19 @@ public class FaceFusionProcessor {
      * @throws Exception when no face is found in sourceImage (the caller should ask for a retake)
      */
     public GroupResult processFaceFusionGroup(Bitmap sourceImage, Bitmap targetImage) throws Exception {
+        final long t0 = System.currentTimeMillis();
+
         List<FaceDetector.Face> allSourceFaces = faceDetector.detectFaces(sourceImage);
         if (allSourceFaces == null || allSourceFaces.isEmpty()) {
             throw new Exception("No face detected in source image. Please use an image with a clear, frontal face.");
         }
+        Log.i("FacePerf", "guest photo " + sourceImage.getWidth() + "x" + sourceImage.getHeight()
+                + ": " + allSourceFaces.size() + " face(s) detected");
 
         List<FaceDetector.Face> detectedTargets = faceDetector.detectFaces(targetImage);
         if (detectedTargets == null || detectedTargets.isEmpty()) {
+            Log.w("FacePerf", "NO FACE DETECTED IN THE TEMPLATE (" + targetImage.getWidth() + "x"
+                    + targetImage.getHeight() + ")");
             return new GroupResult(null, allSourceFaces.size(), 0, 0);
         }
 
@@ -318,7 +333,8 @@ public class FaceFusionProcessor {
         sortLeftToRight(targetFaces);
 
         List<FaceDetector.Face> guests = selectGuestFaces(allSourceFaces, sourceImage, targetFaces.size());
-        Log.d(TAG, "Group swap: " + guests.size() + " guest face(s) -> " + targetFaces.size() + " template face(s)");
+        Log.i("FacePerf", "group swap: " + guests.size() + " guest face(s) -> " + targetFaces.size() + " template face(s)");
+        final long t1 = System.currentTimeMillis();
 
         // Embedding of every guest, computed from the original photo
         List<float[]> embeddings = new ArrayList<>();
@@ -328,6 +344,7 @@ public class FaceFusionProcessor {
             alignedSource.recycle();
         }
 
+        final long t2 = System.currentTimeMillis();
         int count = Math.min(guests.size(), targetFaces.size());
         Bitmap result = targetImage.copy(Bitmap.Config.ARGB_8888, true);
 
@@ -347,35 +364,57 @@ public class FaceFusionProcessor {
             swappedFace.recycle();
         }
 
+        final long t3 = System.currentTimeMillis();
+        // Send these lines when comparing speed/quality settings: adb logcat -s FacePerf
+        Log.i("FacePerf", "template " + targetImage.getWidth() + "x" + targetImage.getHeight()
+                + " | swapped " + count + "/" + targetFaces.size()
+                + " | detection " + (t1 - t0) + " ms, embeddings " + (t2 - t1) + " ms, swap+blend "
+                + (t3 - t2) + " ms (" + (count > 0 ? (t3 - t2) / count : 0) + " ms/face), total " + (t3 - t0) + " ms");
+
         return new GroupResult(result, guests.size(), targetFaces.size(), count);
     }
 
+    /**
+     * Picks the guests that will be swapped.
+     *
+     * Size is judged relative to the biggest face, not only against a fixed share of the photo:
+     * guests standing together have similar face sizes, while people in the background are much
+     * smaller. A fixed threshold alone drops real guests when the group stands a bit far away.
+     */
     private static List<FaceDetector.Face> selectGuestFaces(List<FaceDetector.Face> faces, Bitmap image, int maxCount) {
-        float minSide = Math.min(image.getWidth(), image.getHeight()) * MIN_SOURCE_FACE_PERCENT / 100f;
+        float shorterSide = Math.min(image.getWidth(), image.getHeight());
+        float floorPx = shorterSide * GUEST_MIN_ABS_PERCENT / 100f;
 
-        List<FaceDetector.Face> big = new ArrayList<>();
+        FaceDetector.Face largest = faces.get(0);
         for (FaceDetector.Face face : faces) {
-            if (Math.max(face.bbox.width(), face.bbox.height()) >= minSide) {
-                big.add(face);
-            }
+            if (size(face) > size(largest)) largest = face;
+        }
+        float minPx = Math.max(floorPx, size(largest) * GUEST_MIN_RELATIVE);
+
+        List<FaceDetector.Face> kept = new ArrayList<>();
+        for (FaceDetector.Face face : faces) {
+            boolean keep = size(face) >= minPx;
+            Log.i("FacePerf", String.format(Locale.US, "  guest face %.0f px (%.1f%% of shorter side), score %.2f -> %s",
+                    size(face), 100f * size(face) / shorterSide, face.score, keep ? "keep" : "drop"));
+            if (keep) kept.add(face);
         }
 
-        // Single guest standing far from the camera: still use the largest face
-        if (big.isEmpty()) {
-            FaceDetector.Face largest = faces.get(0);
-            for (FaceDetector.Face face : faces) {
-                if (area(face) > area(largest)) largest = face;
-            }
-            big.add(largest);
+        // Single guest standing far away: still use the largest face
+        if (kept.isEmpty()) {
+            kept.add(largest);
         }
 
-        big.sort((a, b) -> Float.compare(area(b), area(a)));
-        if (big.size() > maxCount) {
-            big = new ArrayList<>(big.subList(0, maxCount));
+        kept.sort((a, b) -> Float.compare(area(b), area(a)));
+        if (kept.size() > maxCount) {
+            kept = new ArrayList<>(kept.subList(0, maxCount));
         }
 
-        sortLeftToRight(big);
-        return big;
+        sortLeftToRight(kept);
+        return kept;
+    }
+
+    private static float size(FaceDetector.Face face) {
+        return Math.max(face.bbox.width(), face.bbox.height());
     }
 
     private static float area(FaceDetector.Face face) {

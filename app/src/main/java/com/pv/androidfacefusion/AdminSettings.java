@@ -17,6 +17,11 @@ public class AdminSettings {
     private static final String KEY_FILTER = "selected_filter";
     private static final String KEY_LAYOUT = "selected_layout";
 
+    // What a fresh install starts with. Already-saved values are kept: to apply a changed default
+    // to a tablet that has run the app before, clear the app data or flip the switch in the admin dialog.
+    private static final boolean DEFAULT_FACESWAP_MODE = true;
+    private static final boolean DEFAULT_ONLINE_MODE = true;
+
     private final SharedPreferences prefs;
 
     public AdminSettings(Context context) {
@@ -24,7 +29,7 @@ public class AdminSettings {
     }
 
     public boolean isFaceSwapMode() {
-        return prefs.getBoolean(KEY_FACESWAP_MODE, true);
+        return prefs.getBoolean(KEY_FACESWAP_MODE, DEFAULT_FACESWAP_MODE);
     }
 
     public void setFaceSwapMode(boolean value) {
@@ -32,7 +37,7 @@ public class AdminSettings {
     }
 
     public boolean isOnlineMode() {
-        return prefs.getBoolean(KEY_ONLINE_MODE, false);
+        return prefs.getBoolean(KEY_ONLINE_MODE, DEFAULT_ONLINE_MODE);
     }
 
     public void setOnlineMode(boolean value) {

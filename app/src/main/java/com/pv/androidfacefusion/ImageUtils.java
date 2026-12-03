@@ -18,21 +18,21 @@ public class ImageUtils {
 
     // ArcFace 112x112 reference landmarks (normalized coordinates)
     private static final float[][] ARCFACE_SRC = {
-        {38.2946f, 51.6963f},  // left eye
-        {73.5318f, 51.5014f},  // right eye
-        {56.0252f, 71.7366f},  // nose
-        {41.5493f, 92.3655f},  // left mouth
-        {70.7299f, 92.2041f}   // right mouth
+            {38.2946f, 51.6963f},  // left eye
+            {73.5318f, 51.5014f},  // right eye
+            {56.0252f, 71.7366f},  // nose
+            {41.5493f, 92.3655f},  // left mouth
+            {70.7299f, 92.2041f}   // right mouth
     };
-    
+
     // Standard 128x128 reference landmarks for inswapper
     // Python: ratio = 128/128 = 1.0, diff_x = 8.0 → arcface_dst unchanged, X += 8.0
     private static final float[][] FFHQ_SRC_128 = {
-        {38.2946f + 8.0f, 51.6963f},  // left eye
-        {73.5318f + 8.0f, 51.5014f},  // right eye
-        {56.0252f + 8.0f, 71.7366f},  // nose
-        {41.5493f + 8.0f, 92.3655f},  // left mouth
-        {70.7299f + 8.0f, 92.2041f}   // right mouth
+            {38.2946f + 8.0f, 51.6963f},  // left eye
+            {73.5318f + 8.0f, 51.5014f},  // right eye
+            {56.0252f + 8.0f, 71.7366f},  // nose
+            {41.5493f + 8.0f, 92.3655f},  // left mouth
+            {70.7299f + 8.0f, 92.2041f}   // right mouth
     };
 
     /**
@@ -46,25 +46,25 @@ public class ImageUtils {
 
         // Select appropriate reference landmarks based on target size
         float[][] refLandmarks = (targetSize == 112) ? ARCFACE_SRC : FFHQ_SRC_128;
-        
+
         // Convert flat array to 2D points (5 landmarks x 2 coordinates)
         float[][] srcPoints = new float[5][2];
         for (int i = 0; i < 5; i++) {
             srcPoints[i][0] = landmarks[i * 2];     // x
             srcPoints[i][1] = landmarks[i * 2 + 1]; // y
         }
-        
+
         // Estimate similarity transform (rotation, scale, translation)
         Matrix transformMatrix = estimateSimilarityTransform(srcPoints, refLandmarks);
-        
+
         // Apply transformation
         Bitmap aligned = Bitmap.createBitmap(targetSize, targetSize, Bitmap.Config.ARGB_8888);
         Canvas canvas = new Canvas(aligned);
         canvas.drawBitmap(image, transformMatrix, new Paint(Paint.FILTER_BITMAP_FLAG));
-        
+
         return aligned;
     }
-    
+
     /**
      * Estimate similarity transformation matrix from source to destination landmarks.
      * Uses the closed-form Procrustes solution for 2D similarity transforms,
@@ -141,11 +141,11 @@ public class ImageUtils {
 
         // Check for NaN or Infinity
         if (Float.isNaN(a_mat) || Float.isInfinite(a_mat) ||
-            Float.isNaN(b_mat) || Float.isInfinite(b_mat) ||
-            Float.isNaN(c_mat) || Float.isInfinite(c_mat) ||
-            Float.isNaN(d_mat) || Float.isInfinite(d_mat) ||
-            Float.isNaN(e_mat) || Float.isInfinite(e_mat) ||
-            Float.isNaN(f_mat) || Float.isInfinite(f_mat)) {
+                Float.isNaN(b_mat) || Float.isInfinite(b_mat) ||
+                Float.isNaN(c_mat) || Float.isInfinite(c_mat) ||
+                Float.isNaN(d_mat) || Float.isInfinite(d_mat) ||
+                Float.isNaN(e_mat) || Float.isInfinite(e_mat) ||
+                Float.isNaN(f_mat) || Float.isInfinite(f_mat)) {
             android.util.Log.e("ImageUtils", "Invalid matrix values: NaN or Infinity");
             return new Matrix(); // Return identity matrix
         }
@@ -206,7 +206,17 @@ public class ImageUtils {
             return simpleBlend(targetImage, swappedFace, landmarks);
         }
     }
-    
+
+    // The swap model outputs a 128x128 face that is enlarged ~2-4x when pasted into a full-resolution
+    // template, which makes the face softer than the rest of the picture. A light unsharp mask on the
+    // pasted face recovers some crispness (it cannot add detail the model never produced).
+    // 0 = off. Around 0.6 is subtle, 1.0 is clearly sharper, above 1.5 starts to show halos.
+    private static final float FACE_SHARPEN_AMOUNT = 1.0f;
+    // Blur radius of the unsharp mask, as a fraction of the paste enlargement (4x -> sigma 2.4 px)
+    private static final float FACE_SHARPEN_SIGMA_PER_SCALE = 0.6f;
+    // Below this enlargement the face is not noticeably soft, so nothing is sharpened
+    private static final float FACE_SHARPEN_MIN_SCALE = 1.3f;
+
     /**
      * Advanced blending with masking, erosion, and Gaussian blur.
      * Matches Python INSwapper's paste-back logic:
@@ -241,8 +251,12 @@ public class ImageUtils {
         Canvas warpMaskCanvas = new Canvas(warpedMask);
         warpMaskCanvas.drawBitmap(maskBitmap, inverseMatrix, paint);
 
+        // How much the 128px face was enlarged to fit the target face (1.0 = same size)
+        float faceScale = inverseMatrix.mapRadius(1f);
+        android.util.Log.i("FacePerf", "face paste enlargement x" + String.format(java.util.Locale.US, "%.2f", faceScale));
+
         // Apply blending with the mask
-        Bitmap blended = applyMaskBlending(targetImage, warpedFace, warpedMask);
+        Bitmap blended = applyMaskBlending(targetImage, warpedFace, warpedMask, faceScale);
 
         // Clean up intermediate bitmaps
         maskBitmap.recycle();
@@ -253,12 +267,83 @@ public class ImageUtils {
     }
 
     /**
+     * Unsharp mask on the RGB channels of px inside the rectangle (x0,y0)-(x1,y1), in place:
+     * out = orig + amount * (orig - gaussianBlur(orig, sigma)). Edges are clamped, alpha is untouched.
+     */
+    static void unsharpRegion(int[] px, int width, int height,
+                              int x0, int y0, int x1, int y1, float sigma, float amount) {
+        x0 = Math.max(0, x0);
+        y0 = Math.max(0, y0);
+        x1 = Math.min(width - 1, x1);
+        y1 = Math.min(height - 1, y1);
+        final int rw = x1 - x0 + 1;
+        final int rh = y1 - y0 + 1;
+        if (rw < 8 || rh < 8) return;
+
+        final int radius = Math.max(1, (int) Math.ceil(sigma * 2.5f));
+        final float[] kernel = new float[2 * radius + 1];
+        float sum = 0f;
+        for (int i = -radius; i <= radius; i++) {
+            float v = (float) Math.exp(-(i * i) / (2f * sigma * sigma));
+            kernel[i + radius] = v;
+            sum += v;
+        }
+        for (int i = 0; i < kernel.length; i++) kernel[i] /= sum;
+
+        final float[] orig = new float[rw * rh];
+        final float[] tmp = new float[rw * rh];
+        final float[] blur = new float[rw * rh];
+
+        for (int c = 0, shift = 16; c < 3; c++, shift -= 8) {
+            for (int y = 0; y < rh; y++) {
+                for (int x = 0; x < rw; x++) {
+                    orig[y * rw + x] = (px[(y0 + y) * width + x0 + x] >> shift) & 0xFF;
+                }
+            }
+
+            // Horizontal pass
+            for (int y = 0; y < rh; y++) {
+                for (int x = 0; x < rw; x++) {
+                    float acc = 0f;
+                    for (int k = -radius; k <= radius; k++) {
+                        int xx = Math.min(rw - 1, Math.max(0, x + k));
+                        acc += orig[y * rw + xx] * kernel[k + radius];
+                    }
+                    tmp[y * rw + x] = acc;
+                }
+            }
+
+            // Vertical pass
+            for (int y = 0; y < rh; y++) {
+                for (int x = 0; x < rw; x++) {
+                    float acc = 0f;
+                    for (int k = -radius; k <= radius; k++) {
+                        int yy = Math.min(rh - 1, Math.max(0, y + k));
+                        acc += tmp[yy * rw + x] * kernel[k + radius];
+                    }
+                    blur[y * rw + x] = acc;
+                }
+            }
+
+            for (int y = 0; y < rh; y++) {
+                for (int x = 0; x < rw; x++) {
+                    int i = y * rw + x;
+                    float v = orig[i] + amount * (orig[i] - blur[i]);
+                    int channel = Math.round(Math.min(255f, Math.max(0f, v)));
+                    int idx = (y0 + y) * width + x0 + x;
+                    px[idx] = (px[idx] & ~(0xFF << shift)) | (channel << shift);
+                }
+            }
+        }
+    }
+
+    /**
      * Apply mask-based blending matching Python INSwapper paste-back.
      * Uses dynamic kernel sizes based on mask area, matching:
      *   k_erode = max(mask_size//10, 10)
      *   k_blur  = max(mask_size//20, 5)*2+1
      */
-    private static Bitmap applyMaskBlending(Bitmap target, Bitmap face, Bitmap mask) {
+    private static Bitmap applyMaskBlending(Bitmap target, Bitmap face, Bitmap mask, float faceScale) {
         int width = target.getWidth();
         int height = target.getHeight();
 
@@ -300,10 +385,17 @@ public class ImageUtils {
             return target.copy(Bitmap.Config.ARGB_8888, true);
         }
 
+        // Restore some crispness on the enlarged face before it is blended in
+        if (FACE_SHARPEN_AMOUNT > 0f && faceScale >= FACE_SHARPEN_MIN_SCALE) {
+            float sigma = Math.min(4f, Math.max(1f, FACE_SHARPEN_SIGMA_PER_SCALE * faceScale));
+            unsharpRegion(facePixels, width, height, minMaskX, minMaskY, maxMaskX, maxMaskY,
+                    sigma, FACE_SHARPEN_AMOUNT);
+        }
+
         // Dynamic erosion kernel: k = max(mask_size//10, 10) (matching Python)
         int erodeK = Math.max(maskSize / 10, 10);
         maskFloat = erodeMaskFloat(maskFloat, width, height, erodeK,
-                                   minMaskX, minMaskY, maxMaskX, maxMaskY);
+                minMaskX, minMaskY, maxMaskX, maxMaskY);
 
         // Dynamic Gaussian blur kernel: k = max(mask_size//20, 5), blur_size = 2*k+1
         int blurK = Math.max(maskSize / 20, 5);
@@ -311,7 +403,7 @@ public class ImageUtils {
         // OpenCV sigma formula when sigma=0: sigma = 0.3*((ksize-1)*0.5 - 1) + 0.8
         float sigma = 0.3f * ((blurSize - 1) * 0.5f - 1) + 0.8f;
         maskFloat = gaussianBlurFloat(maskFloat, width, height, blurSize, sigma,
-                                      minMaskX, minMaskY, maxMaskX, maxMaskY, erodeK + blurSize);
+                minMaskX, minMaskY, maxMaskX, maxMaskY, erodeK + blurSize);
 
         // Normalize mask to [0, 1]
         Bitmap result = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
@@ -449,34 +541,34 @@ public class ImageUtils {
         }
         return kernel;
     }
-    
+
     /**
      * Fallback simple blending method
      */
     private static Bitmap simpleBlend(Bitmap targetImage, Bitmap swappedFace, float[] landmarks) {
         Bitmap result = targetImage.copy(Bitmap.Config.ARGB_8888, true);
-        
+
         // Calculate approximate position from landmarks
         float centerX = (landmarks[0] + landmarks[2]) / 2;  // Average of left and right eye
         float centerY = (landmarks[1] + landmarks[3]) / 2;
-        
+
         // Simple scale and position
         float scale = Math.abs(landmarks[2] - landmarks[0]) / 40f; // Rough estimate
         int scaledSize = (int) (swappedFace.getWidth() * scale);
-        
+
         if (scaledSize > 0 && scaledSize < targetImage.getWidth() && scaledSize < targetImage.getHeight()) {
             Bitmap scaled = Bitmap.createScaledBitmap(swappedFace, scaledSize, scaledSize, true);
             Canvas canvas = new Canvas(result);
             Paint paint = new Paint();
             paint.setAntiAlias(true);
             paint.setFilterBitmap(true);
-            
+
             float left = centerX - scaledSize / 2f;
             float top = centerY - scaledSize / 2f;
-            canvas.drawBitmap(scaled, left, top, paint);
+            canvas.drawBitmap(scaled, null, new RectF(left, top, left + scaledSize, top + scaledSize), paint);
             scaled.recycle();
         }
-        
+
         return result;
     }
 
@@ -486,15 +578,15 @@ public class ImageUtils {
     public static Bitmap resizeImage(Bitmap image, int maxSize) {
         int width = image.getWidth();
         int height = image.getHeight();
-        
+
         float ratio = Math.min(
-            (float) maxSize / width,
-            (float) maxSize / height
+                (float) maxSize / width,
+                (float) maxSize / height
         );
-        
+
         int newWidth = Math.round(width * ratio);
         int newHeight = Math.round(height * ratio);
-        
+
         return Bitmap.createScaledBitmap(image, newWidth, newHeight, true);
     }
 

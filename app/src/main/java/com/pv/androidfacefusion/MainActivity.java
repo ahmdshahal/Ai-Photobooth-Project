@@ -88,6 +88,11 @@ public class MainActivity extends AppCompatActivity implements SavedFacesAdapter
 
     private static final String TAG = "MainActivity";
 
+    // Longest side allowed for a template. The templates in res/drawable are ~941x1672 / 1061x1482,
+    // close to the 1200x1800 print size, so this only guards against accidentally huge images.
+    // The swap result has the template's resolution and is enlarged again when printed.
+    private static final int TEMPLATE_MAX_SIDE = 2048;
+
     // Feature helpers (see RunPodSwapController, BoomerangGenerator, PrintManager)
     private RunPodSwapController onlineSwapController;
     private BoomerangGenerator boomerangGenerator;
@@ -1582,8 +1587,13 @@ public class MainActivity extends AppCompatActivity implements SavedFacesAdapter
                     FaceFusionProcessor.GroupResult group =
                             processor.processFaceFusionGroup(currentSource, currentTarget);
 
-                    // Template without any detectable face: keep the raw photo (previous behaviour)
+                    // Template without any detectable face: keep the raw photo (previous behaviour),
+                    // but say so instead of failing silently
                     Bitmap swappedResult = (group.bitmap != null) ? group.bitmap : currentSource;
+                    if (group.bitmap == null) {
+                        String prefix = capturedPhotosList.size() > 1 ? "Photo " + (i + 1) + ": " : "";
+                        faceCountNotice.append(prefix).append("no face found in the template, nothing was swapped.\n");
+                    }
 
                     if (group.targetFaces > 0 && group.swapped < group.targetFaces) {
                         String prefix = capturedPhotosList.size() > 1 ? "Photo " + (i + 1) + ": " : "";
@@ -2360,7 +2370,12 @@ public class MainActivity extends AppCompatActivity implements SavedFacesAdapter
     }
 
     private void onTemplateSelected(int drawableResId) {
-        Bitmap templateBitmap = BitmapFactory.decodeResource(getResources(), drawableResId);
+        // inScaled = false: decode the file's real pixels. Without it, images in res/drawable are
+        // multiplied by the screen density (2x-3x bigger in memory with no extra detail).
+        BitmapFactory.Options options = new BitmapFactory.Options();
+        options.inScaled = false;
+        options.inPreferredConfig = Bitmap.Config.ARGB_8888;
+        Bitmap templateBitmap = BitmapFactory.decodeResource(getResources(), drawableResId, options);
 
         if (templateBitmap.getConfig() != Bitmap.Config.ARGB_8888) {
             Bitmap converted = templateBitmap.copy(Bitmap.Config.ARGB_8888, false);
@@ -2368,9 +2383,18 @@ public class MainActivity extends AppCompatActivity implements SavedFacesAdapter
             templateBitmap = converted;
         }
 
-        if (templateBitmap.getWidth() > 1024 || templateBitmap.getHeight() > 1024) {
-            templateBitmap = ImageUtils.resizeImage(templateBitmap, 1024);
+        if (templateBitmap.getWidth() > TEMPLATE_MAX_SIDE || templateBitmap.getHeight() > TEMPLATE_MAX_SIDE) {
+            templateBitmap = ImageUtils.resizeImage(templateBitmap, TEMPLATE_MAX_SIDE);
         }
+
+        // IMPORTANT: with inScaled = false the bitmap keeps the density of the resource folder (160 for
+        // res/drawable) instead of the screen density. Canvas.drawBitmap(bitmap, x, y, paint) silently
+        // rescales a bitmap whose density differs from the canvas, which used to zoom the template
+        // 2-3x inside the face detector and made every landmark land in the wrong place.
+        Log.d(TAG, "Template " + templateBitmap.getWidth() + "x" + templateBitmap.getHeight()
+                + ", bitmap density " + templateBitmap.getDensity()
+                + " (screen " + getResources().getDisplayMetrics().densityDpi + ") -> DENSITY_NONE");
+        templateBitmap.setDensity(Bitmap.DENSITY_NONE);
 
         targetBitmap = templateBitmap;
         targetImageView.setImageBitmap(templateBitmap);

@@ -5,6 +5,7 @@ import android.graphics.Canvas;
 import android.graphics.ColorMatrix;
 import android.graphics.ColorMatrixColorFilter;
 import android.graphics.Paint;
+import android.graphics.Rect;
 
 /** Pure bitmap -> bitmap color filters. No Activity or UI state involved. */
 public final class PhotoFilters {
@@ -24,7 +25,8 @@ public final class PhotoFilters {
         Canvas canvas = new Canvas(result);
         Paint paint = new Paint();
         paint.setColorFilter(new ColorMatrixColorFilter(matrixFor(type)));
-        canvas.drawBitmap(original, 0, 0, paint);
+        // Rect-to-rect draw: never rescaled by bitmap density
+        canvas.drawBitmap(original, null, new Rect(0, 0, original.getWidth(), original.getHeight()), paint);
         return result;
     }
 

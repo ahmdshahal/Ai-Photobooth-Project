@@ -31,6 +31,7 @@ public class ModelDownloader {
     private static final List<String> SWAP_MODEL_URLS = Arrays.asList(
         "https://huggingface.co/leonelhs/insightface/resolve/main/inswapper_128.onnx",
         "https://huggingface.co/ezioruan/inswapper_128.onnx/resolve/main/inswapper_128.onnx"
+
     );
     
     public interface DownloadCallback {
