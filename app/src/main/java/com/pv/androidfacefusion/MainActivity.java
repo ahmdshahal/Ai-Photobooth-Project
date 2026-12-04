@@ -642,6 +642,8 @@ public class MainActivity extends AppCompatActivity implements SavedFacesAdapter
         swappedPhotosList.clear();
 
         runOnUiThread(() -> {
+            categoryChipGroup.check(R.id.chipAll);
+
             templateCard.setVisibility(isFaceSwapMode ? View.VISIBLE : View.GONE);
             cameraCard.setVisibility(isFaceSwapMode ? View.GONE : View.VISIBLE);
             btnBackToTemplates.setVisibility(isFaceSwapMode ? View.VISIBLE : View.GONE);
@@ -1001,6 +1003,7 @@ public class MainActivity extends AppCompatActivity implements SavedFacesAdapter
         btnReset.setVisibility(View.GONE);
         sourceImageView.setVisibility(View.GONE);
 
+        categoryChipGroup.check(R.id.chipAll);
         targetFaceChipGroup.removeAllViews();
         targetFaceStatusText.setVisibility(View.GONE);
         targetFaceChipScrollView.setVisibility(View.GONE);
